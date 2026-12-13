@@ -1614,11 +1614,12 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         // Keep the existing scene-pass gate; do not alter UI, depth or compute passes.
         static const float alf_bias = [] {
             const char* value = std::getenv("GOW3_ALF_SCENE_MIP");
+            if (value && value[0] == '3' && value[1] == '\0') return 3.0f;
             if (value && value[0] == '2' && value[1] == '\0') return 2.0f;
             if (value && value[0] == '1' && value[1] == '\0') return 1.0f;
             return 0.0f;
         }();
-        sampler_lod_bias += alf_bias;
+        if (!Gow3Toggle::Disabled(Gow3Toggle::SceneMipBias)) sampler_lod_bias += alf_bias;
         static float reported = 0.0f;
         if (sampler_lod_bias != reported) {
             reported = sampler_lod_bias;
