@@ -187,6 +187,7 @@ set_source_files_properties(shim/gow3_overlay.cpp PROPERTIES
 target_include_directories(gow3gpu PRIVATE shim shadps4 ${SHADER_INCLUDE} third_party/gcn/include third_party/half/include)
 target_compile_definitions(gow3gpu PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
 target_compile_definitions(gow3gpu PRIVATE MAGIC_ENUM_RANGE_MAX=255)
+target_compile_definitions(gow3gpu PRIVATE MAGIC_ENUM_RANGE_MAX=255)
 target_compile_options(gow3gpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
 # Runtime symbols (runtime_memory_*, runtime_process_*) resolve against gow3-probe.
 if (NOT WIN32)
