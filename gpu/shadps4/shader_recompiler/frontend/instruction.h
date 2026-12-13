@@ -360,3 +360,9 @@ struct GcnInst {
 };
 
 } // namespace Shader::Gcn
+
+template <>
+struct magic_enum::customize::enum_range<Shader::Gcn::DppCtrl> {
+    static constexpr int min = 0;
+    static constexpr int max = 0x141;
+};
