@@ -16,6 +16,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import com.gow3.android.data.Gow3Ini
+import java.io.File
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +51,13 @@ internal fun GpuDriverCard() {
     var expanded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var importedMessage by remember { mutableStateOf<String?>(null) }
+    val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
+    var values by remember(config) { mutableStateOf(Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config)) }
+    fun save(key: String, value: String) {
+        if (Gow3Ini.write(config, mapOf(key to value))) values = values + (key to value)
+        else error = "Could not save shader settings."
+    }
     val choices = listOf(
         "auto" to stringResource(R.string.gpu_driver_auto),
         "system" to stringResource(R.string.gpu_driver_system),
@@ -59,11 +69,13 @@ internal fun GpuDriverCard() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
+            importedMessage = null
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) { GpuDriverManager.importDriver(context, uri) }
+                    val driver = withContext(Dispatchers.IO) { GpuDriverManager.importDriver(context, uri) }
                     installed = GpuDriverManager.installed(context)
                     selected = GpuDriverManager.selected(context)
+                    importedMessage = "Imported and selected: ${driver.name}. Compatibility will be checked at launch."
                 } catch (ex: Exception) {
                     error = GpuDriverManager.error(context, ex)
                 } finally { busy = false }
@@ -98,6 +110,24 @@ internal fun GpuDriverCard() {
                 try { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
                 catch (ex: Exception) { error = GpuDriverManager.error(context, ex) }
             }) { Text(stringResource(if (busy) R.string.gpu_driver_importing else R.string.gpu_driver_import), color = LauncherColors.gold) }
+        }
+        importedMessage?.let { Text(it, color = LauncherColors.gold, fontSize = 12.sp) }
+        Text("ARM64 SHADER COMPILER", color = LauncherColors.gold)
+        Text("Native shader workers (restart required)", color = LauncherColors.textMuted)
+        Row {
+            for (n in listOf("1", "2", "3", "4")) {
+                TextButton(onClick = { save("alf_shader_workers", n) }) {
+                    Text(if ((values["alf_shader_workers"] ?: "2") == n) "✓ $n" else n)
+                }
+            }
+        }
+        Row {
+            Text("Async shader compilation", Modifier.weight(1f), color = LauncherColors.textPrimary)
+            Switch(checked = values["async_shaders"] != "0", onCheckedChange = { save("async_shaders", if (it) "1" else "0") })
+        }
+        Row {
+            Text("Persistent driver shader cache", Modifier.weight(1f), color = LauncherColors.textPrimary)
+            Switch(checked = values["alf_driver_cache"] != "0", onCheckedChange = { save("alf_driver_cache", if (it) "1" else "0") })
         }
     }
     if (error != null) {

@@ -179,7 +179,10 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
                VK_VERSION_MAJOR(TargetVulkanApiVersion), VK_VERSION_MINOR(TargetVulkanApiVersion),
                VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion));
 
-    CreateDevice();
+    // Never construct downstream renderer objects with an uninitialized VkDevice.
+    if (!CreateDevice()) {
+        UNREACHABLE_MSG("Vulkan logical device initialization failed; see preceding GPU log");
+    }
     CollectPhysicalMemoryInfo();
     CollectImageFormatInfo();
     CollectToolingInfo();
@@ -416,6 +419,10 @@ bool Instance::CreateDevice() {
         return false;
     }
 
+    if (!features.sparseBinding || !features.sparseResidencyBuffer) {
+        LOG_CRITICAL(Render_Vulkan, "Driver lacks sparseBinding/sparseResidencyBuffer; a dense buffer backend is required.");
+        return false;
+    }
     u32 sparse_queue_family_index = queue_family_index;
     if (!(family_properties[queue_family_index].queueFlags & vk::QueueFlagBits::eSparseBinding)) {
         const auto sparse_family = std::find_if(

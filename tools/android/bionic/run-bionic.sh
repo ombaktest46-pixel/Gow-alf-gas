@@ -35,6 +35,23 @@ elif [ "$turnip" = custom ]; then
  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${custom%/*}"
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
+# ALF: Native ARM64 worker and cache controls (same keys as the Linux launcher).
+workers=$(setting alf_shader_workers)
+case "$workers" in 1|2|3|4) ;; *) workers=2 ;; esac
+export GOW3_GPU_COMPILER_WORKERS="$workers"
+case "$(setting alf_driver_cache)" in
+  0) export GOW3_DRIVER_CACHE=0 MESA_SHADER_CACHE_DISABLE=true ;;
+  *) export GOW3_DRIVER_CACHE=1 MESA_SHADER_CACHE_DISABLE=false ;;
+esac
+case "$(setting async_shaders)" in 0) export GOW3_ASYNC_SHADERS=0 ;; *) export GOW3_ASYNC_SHADERS=1 ;; esac
+alf_cache_key="$turnip"
+if [ "$turnip" = custom ]; then
+  alf_cache_key=${custom#"$files"/gpu-drivers/}
+  alf_cache_key=${alf_cache_key%%/*}
+fi
+export MESA_SHADER_CACHE_DIR="$base/user/mesa-cache/$alf_cache_key"
+mkdir -p "$MESA_SHADER_CACHE_DIR"
+echo "ALF ARM64 shader workers: $workers; driver cache: $GOW3_DRIVER_CACHE"
 export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
 export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
 export GOW3_PRESENT_SOCKET="$base/present.sock"
@@ -64,7 +81,22 @@ fi
 
 
 vulkan_status=ok
-"$probe" --vulkan-only || { echo 'Bionic Vulkan driver initialization failed' >&2; exit 4; }
+if ! "$probe" --vulkan-only; then
+    if [ "$turnip" != custom ]; then
+        echo 'Bionic Vulkan driver initialization failed' >&2
+        exit 4
+    fi
+    # Explicit custom selection is retained in the launcher; fallback is session-only and logged.
+    echo 'Selected custom Vulkan driver failed preflight; trying Android system driver for this launch only' >&2
+    unset GOW3_VULKAN_DRIVER GOW3_CUSTOM_VULKAN_DRIVER
+    export GOW3_BIONIC_DRIVER=system
+    export LD_LIBRARY_PATH="$runtime/lib:$runtime/python/lib"
+    turnip=system
+    export MESA_SHADER_CACHE_DIR="$base/user/mesa-cache/system"
+    mkdir -p "$MESA_SHADER_CACHE_DIR"
+    "$probe" --vulkan-only || { echo 'System Vulkan fallback also failed' >&2; exit 4; }
+    vulkan_status=system-fallback
+fi
 "$runtime/bin/gow3-prepare" "$game" "$out"
 # Graphics options, patch selection and the direct memory (DMEM)/VBlank the selected patches need.
 # GOW3_DEVICE_MEM_MB lets launch_env.py gate the patches by the device's RAM (insufficient-memory-budget).
@@ -101,11 +133,16 @@ printf '%s\n' "{\"title_id\":\"${GOW3_GAME_TITLE:-unknown}\",\"app_version\":\"$
 # ALF: only validated settings reach the shell or renderer.
 case "$(setting alf_scene_mip)" in
   1) export GOW3_ALF_SCENE_MIP=1 ;;
-  2|'') export GOW3_ALF_SCENE_MIP=2 ;;
+  2) export GOW3_ALF_SCENE_MIP=2 ;;
+  3) export GOW3_ALF_SCENE_MIP=3 ;;
   *) export GOW3_ALF_SCENE_MIP=0 ;;
 esac
 if [ "$(setting alf_pin_cores)" = 1 ]; then
-    mask=$(setting alf_cpu_mask)
+    case "$(setting alf_cpu_mode)" in
+      all) mask=ff ;;
+      big) mask=f0 ;;
+      *) mask=$(setting alf_cpu_mask) ;;
+    esac
     case "$mask" in
       [0-9a-fA-F]|[0-9a-fA-F][0-9a-fA-F])
         if [ "$mask" != 0 ] && [ "$mask" != 00 ] && command -v taskset >/dev/null 2>&1; then

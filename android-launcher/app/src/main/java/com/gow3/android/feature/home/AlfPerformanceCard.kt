@@ -40,7 +40,8 @@ internal fun AlfPerformanceCard() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for ((key, label) in listOf("auto" to "Auto", "all" to "All", "big" to "Big", "custom" to "Custom")) {
                 TextButton(onClick = {
-                    save(mapOf("alf_cpu_mode" to key, "alf_pin_cores" to if (key == "auto") "0" else "1"))
+                    save(mapOf("alf_cpu_mode" to key, "alf_pin_cores" to if (key == "auto") "0" else "1") +
+                        when (key) { "all" -> mapOf("alf_cpu_mask" to "ff"); "big" -> mapOf("alf_cpu_mask" to "f0"); else -> emptyMap() })
                 }) { Text(if (mode == key) "✓ " + label else label) }
             }
         }
