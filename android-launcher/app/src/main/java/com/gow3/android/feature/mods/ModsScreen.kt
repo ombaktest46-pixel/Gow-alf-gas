@@ -43,14 +43,14 @@ internal fun ModsScreen() {
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(config) { ini = withContext(Dispatchers.IO) { Gow3Ini.read(config) } }
+    LaunchedEffect(config) { ini = withContext(Dispatchers.IO) { Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config) } }
     ScreenColumn {
         Text(stringResource(R.string.nav_mods), color = LauncherColors.textPrimary,
             fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(stringResource(R.string.patch_next_launch), color = LauncherColors.textMuted, fontSize = 13.sp)
         Text(stringResource(R.string.patch_effect_note), color = LauncherColors.textMuted, fontSize = 12.sp)
         if (failed) Text(stringResource(R.string.patch_save_failed), color = LauncherColors.gold)
-        val visibleOptions = if (context.packageName == "com.gow3.android.bionic") listOf(PatchOption("alf_scene_mip", R.string.patch_alf_texture, "2", "2")) + options else options
+        val visibleOptions = options
         for (option in visibleOptions) {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
