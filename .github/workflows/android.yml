@@ -15,8 +15,9 @@ permissions:
   contents: read
 
 env:
-  ANDROID_PLATFORM: '37'
-  ANDROID_BUILD_TOOLS: '35.0.0'
+  ANDROID_PLATFORM: '36'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+  GOW3_BUILD_TOOLS: '36.0.0'
   GOW3_BUILD_TYPE: Release
   # These paths are intentionally outside the checkout and are never uploaded.
   GOW3_ROOTFS: /data/user/0/com.gow3.android/files/rootfs
@@ -108,7 +109,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             clang lld llvm cmake ninja-build meson pkg-config patchelf ccache \
-            libxml2-utils unzip xz-utils zstd
+            libxml2-utils unzip xz-utils zstd bison flex
 
       - name: Restore reproducible build caches
         uses: actions/cache@v4
@@ -130,6 +131,9 @@ jobs:
         with:
           path: .local-deps/android/fexdroid-legacy.apk
           key: fexdroid-apk-${{ vars.GOW3_FEXDROID_APK_SHA256 || '21bed34092f698e39e77138589ebdab8d3498577ffc4fdc3bfef1c711b50d3bf' }}
+
+      - name: Check Android launcher dependencies before native build
+        run: bash android-launcher/gradlew -p android-launcher :app:checkReleaseAarMetadata --stacktrace
 
       - name: Build pinned host dependencies
         shell: bash -el {0}
