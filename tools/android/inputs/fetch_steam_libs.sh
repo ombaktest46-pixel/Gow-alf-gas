@@ -37,8 +37,8 @@ cat > "$work/pom.xml" <<EOF
 </project>
 EOF
 rm -rf "$out"; mkdir -p "$out/jars" "$out/jni"
-"$deps/maven/bin/mvn" -q -B -f "$work/pom.xml" -Dmaven.repo.local="$deps/m2" \
-    dependency:copy-dependencies -DoutputDirectory="$work/deps" -DincludeScope=runtime
+"$deps/maven/bin/mvn" -B -U -e -Dmaven.wagon.http.retryHandler.count=5 -f "$work/pom.xml" -Dmaven.repo.local="$deps/m2" \
+    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DoutputDirectory="$work/deps" -DincludeScope=runtime
 for file in "$work"/deps/*; do
     case $file in
         *.jar) cp "$file" "$out/jars/" ;;
