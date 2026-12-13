@@ -15,8 +15,8 @@ android {
         applicationId = "com.gow3.android"
         minSdk = 28
         targetSdk = 28
-        versionCode = 9000000
-        versionName = "2.1.6-daedalus.4"
+        versionCode = 9000001
+        versionName = "9.0-alf.1"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         if (bionicRuntime) {
             applicationId = "com.gow3.android.bionic"
