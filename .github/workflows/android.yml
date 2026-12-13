@@ -109,7 +109,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             clang lld llvm cmake ninja-build meson pkg-config patchelf ccache \
-            libxml2-utils unzip xz-utils zstd bison flex
+            libxml2-utils unzip xz-utils zstd bison flex glslang-tools spirv-tools
 
       - name: Restore reproducible build caches
         uses: actions/cache@v4
@@ -212,7 +212,10 @@ jobs:
             --sysroot .local-deps/android/arm64-sysroot
 
       - name: Build Turnip variants
+        shell: bash -el {0}
         run: |
+          command -v glslangValidator
+          glslangValidator --version
           bash tools/android/build/build_turnip.sh main
           bash tools/android/build/build_turnip.sh gen8
 
