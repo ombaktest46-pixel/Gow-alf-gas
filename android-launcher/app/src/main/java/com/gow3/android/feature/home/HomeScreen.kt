@@ -66,6 +66,7 @@ internal fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 gameDir = currentGameDir(context)
                 updateDir = currentUpdateDir(context)
+                iniValues = loadIni(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -82,13 +83,14 @@ internal fun HomeScreen(
 
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(36.dp))
-        Text("GOW Port Alf", color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text("GOW Port Alf V9", color = LauncherColors.textPrimary, fontFamily = FontFamily.Serif, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Text(stringResource(R.string.title_remastered), color = LauncherColors.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
         Text(if (isBionic) "Daedalus Fork · Bionic" else "Daedalus Fork", color = LauncherColors.gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(28.dp))
         LaunchButton(onStartGame)
         Spacer(Modifier.height(20.dp))
         LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder)
+        AlfPerformanceCard()
         GpuDriverCard()
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
