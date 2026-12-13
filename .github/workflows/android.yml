@@ -184,6 +184,8 @@ jobs:
           bash tools/android/build/build_arm64.sh
 
       - name: Build ARM64 bundle
+        env:
+          GOW3_SKIP_GAME_PATCH_PARTS: '1'
         shell: bash -el {0}
         run: |
           export GOW3_ARM64_HEADERS="$CONDA_PREFIX"
