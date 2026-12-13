@@ -45,6 +45,34 @@ export GOW3_CONFIG="$base/gow3.ini"
 # One setting from gow3.ini, last value wins (the launcher writes whole-file on changes).
 setting() { sed -n "s/^$1=//p" "$GOW3_CONFIG" 2>/dev/null | tail -n 1; }
 
+# ALF: use Linux AArch64 ICDs only; the bundled drivers remain selectable.
+selection=$(setting alf_linux_driver)
+case "$selection" in
+    ""|auto) ;;
+    main) turnip=main; icd="$host/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json" ;;
+    gen8) turnip=gen8; icd="$host/usr/share/vulkan/icd.d/freedreno_gen8_icd.aarch64.json" ;;
+    *)
+        case "$selection" in *[!0-9a-f]*) echo "Invalid custom driver ID" >&2; exit 4 ;; esac
+        [ "${#selection}" = 64 ] || { echo "Invalid custom driver ID" >&2; exit 4; }
+        custom="$files/alf-linux-drivers/$selection/libvulkan_freedreno.so"
+        [ -f "$custom" ] || { echo "Custom driver missing; select bundled Turnip" >&2; exit 4; }
+        mkdir -p "$base/out"
+        icd="$base/out/alf-custom-icd.json"
+        printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s","api_version":"1.3.0"}}\n' "$custom" > "$icd"
+        turnip=custom
+        ;;
+esac
+export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd"
+echo "ALF Vulkan driver: $turnip ($icd)"
+workers=$(setting alf_shader_workers)
+case "$workers" in 1|2|3|4) ;; *) workers=2 ;; esac
+export GOW3_GPU_COMPILER_WORKERS="$workers"
+case $(setting alf_driver_cache) in 0) export GOW3_DRIVER_CACHE=0 ;; *) export GOW3_DRIVER_CACHE=1 ;; esac
+export MESA_SHADER_CACHE_DIR="$base/user/mesa-cache/${selection:-auto}"
+mkdir -p "$MESA_SHADER_CACHE_DIR"
+echo "ALF ARM64 shader workers: $GOW3_GPU_COMPILER_WORKERS; driver cache: $GOW3_DRIVER_CACHE"
+
+
 # Bridges the app provides (it sets GOW3_ANDROID_INPUT=1 when they are up).
 if [ "${GOW3_ANDROID_INPUT:-0}" = 1 ]; then
     export GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
