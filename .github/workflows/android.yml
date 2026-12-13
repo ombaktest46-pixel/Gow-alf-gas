@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  ANDROID_PLATFORM: '35'
+  ANDROID_PLATFORM: '37'
   ANDROID_BUILD_TOOLS: '35.0.0'
   GOW3_BUILD_TYPE: Release
   # These paths are intentionally outside the checkout and are never uploaded.
@@ -169,7 +169,16 @@ jobs:
             echo "Missing verified fexdroid bridge APK at $GOW3_BRIDGE_APK" >&2
             exit 1
           }
-          bash tools/android/inputs/fetch_steam_libs.sh
+          for attempt in 1 2 3 4; do
+            if bash tools/android/inputs/fetch_steam_libs.sh; then
+              break
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo 'Steam dependencies could not be resolved after four attempts' >&2
+              exit 1
+            fi
+            sleep $((30 * attempt))
+          done
           python3 tools/android/inputs/fetch_arm64_sysroot.py
           python3 tools/android/inputs/fetch_arm64_sysroot.py --out .local-deps/android/mesa-sysroot --packages \
             libc6-dev libstdc++-14-dev libgcc-14-dev linux-libc-dev zlib1g-dev libzstd-dev \
@@ -237,6 +246,19 @@ jobs:
             out/release/*.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload native build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-diagnostics-${{ github.sha }}
+          path: |
+            out/arm64/fex-build.log
+            out/arm64/gpu-build.log
+            out/arm64/turnip-build.log
+            out/arm64/turnip-gen8-build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Remove signing material
         if: always()
