@@ -17,8 +17,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
-import com.gow3.android.data.Gow3Ini
-import java.io.File
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,7 +40,7 @@ import kotlinx.coroutines.withContext
 import ro.cobrabm.fexdroid.GpuDriverManager
 
 @Composable
-internal fun GpuDriverCard() {
+internal fun GpuDriverCard(values: Map<String, String>, saveAll: (Map<String, String>) -> Boolean) {
     val context = LocalContext.current
     if (!GpuDriverManager.supported(context)) return
     val scope = rememberCoroutineScope()
@@ -52,11 +50,8 @@ internal fun GpuDriverCard() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var importedMessage by remember { mutableStateOf<String?>(null) }
-    val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
-    var values by remember(config) { mutableStateOf(Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config)) }
     fun save(key: String, value: String) {
-        if (Gow3Ini.write(config, mapOf(key to value))) values = values + (key to value)
-        else error = "Could not save shader settings."
+        if (!saveAll(mapOf(key to value))) error = "Could not save shader settings."
     }
     val choices = listOf(
         "auto" to stringResource(R.string.gpu_driver_auto),

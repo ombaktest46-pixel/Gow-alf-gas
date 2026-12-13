@@ -58,7 +58,7 @@ def main(argv=None):
     parser.add_argument('--turnip')
     parser.add_argument('--dmem')
     parser.add_argument('--vblank')
-    parser.add_argument('--vulkan-status', choices=['ok', 'failed', 'unknown'], default=None)
+    parser.add_argument('--vulkan-status', choices=['ok', 'failed', 'unknown', 'system-fallback'], default=None)
     args = parser.parse_args(argv)
     profile = json.loads(args.profile.read_text(encoding='utf-8'))
     record(args.out, profile, turnip=args.turnip, dmem=args.dmem, vblank=args.vblank,

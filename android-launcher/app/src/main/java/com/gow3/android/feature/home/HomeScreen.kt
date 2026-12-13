@@ -73,13 +73,15 @@ internal fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun save(key: String, value: String) {
-        if (Gow3Ini.write(gow3IniFile(context), mapOf(key to value))) {
-            iniValues = iniValues + (key to value)
-        } else {
-            Toast.makeText(context, context.getString(R.string.settings_save_failed), Toast.LENGTH_SHORT).show()
+    fun saveAll(updates: Map<String, String>): Boolean {
+        if (Gow3Ini.write(gow3IniFile(context), updates)) {
+            iniValues = iniValues + updates
+            return true
         }
+        Toast.makeText(context, context.getString(R.string.settings_save_failed), Toast.LENGTH_SHORT).show()
+        return false
     }
+    fun save(key: String, value: String) { saveAll(mapOf(key to value)) }
 
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(36.dp))
@@ -90,8 +92,8 @@ internal fun HomeScreen(
         LaunchButton(onStartGame)
         Spacer(Modifier.height(20.dp))
         LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder)
-        AlfPerformanceCard()
-        if (isBionic) GpuDriverCard() else AlfLinuxDriverCard()
+        AlfPerformanceCard(iniValues, ::saveAll, isBionic)
+        if (isBionic) GpuDriverCard(iniValues, ::saveAll) else AlfLinuxDriverCard()
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))

@@ -154,6 +154,7 @@ if [ "$(setting alf_pin_cores)" = 1 ]; then
       *) echo 'ALF invalid CPU mask; retaining Android scheduling' ;;
     esac
 fi
+echo "ALF effective: driver=$turnip workers=$GOW3_GPU_COMPILER_WORKERS cache=$GOW3_DRIVER_CACHE scene_mip=$GOW3_ALF_SCENE_MIP async=${GOW3_ASYNC_SHADERS:-1}"
 cd "$base"
 echo "Bionic: driver=$turnip chip=$chip; starting God of War III"
 "$probe" "$out/boot-linked.bin" --content-profile "$out/content.bin" --patches "$out/patches.bin" \

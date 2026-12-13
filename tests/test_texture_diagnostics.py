@@ -4,10 +4,22 @@ import unittest
 from pathlib import Path
 
 import paths  # noqa: F401
-from texture_diagnostics import record
+from texture_diagnostics import main, record
 
 
 class TextureDiagnosticsTests(unittest.TestCase):
+    def test_system_fallback_is_accepted_by_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / 'profile.json'
+            profile.write_text('{}')
+            output = root / 'diagnostics.json'
+            main(['--out', str(output), '--profile', str(profile),
+                  '--vulkan-status', 'system-fallback', '--turnip', 'system'])
+            data = json.loads(output.read_text())
+            self.assertEqual(data['vulkan_status'], 'system-fallback')
+            self.assertEqual(data['turnip'], 'system')
+
     def test_record_contains_runtime_metadata_without_game_content(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'out' / 'texture_integrity.json'
