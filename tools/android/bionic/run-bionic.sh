@@ -35,6 +35,11 @@ elif [ "$turnip" = custom ]; then
  export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:${custom%/*}"
 else unset GOW3_VULKAN_DRIVER; fi
 echo "Bionic Vulkan selection: $turnip${GOW3_VULKAN_DRIVER:+ ($GOW3_VULKAN_DRIVER)}"
+export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
+export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
+export GOW3_PRESENT_SOCKET="$base/present.sock"
+export GOW3_READBACK_LINEAR=1
+export GOW3_COPY_GPU_BUFFERS=1
 # ALF: Native ARM64 worker and cache controls (same keys as the Linux launcher).
 workers=$(setting alf_shader_workers)
 case "$workers" in 1|2|3|4) ;; *) workers=2 ;; esac
@@ -52,11 +57,6 @@ fi
 export MESA_SHADER_CACHE_DIR="$base/user/mesa-cache/$alf_cache_key"
 mkdir -p "$MESA_SHADER_CACHE_DIR"
 echo "ALF ARM64 shader workers: $workers; driver cache: $GOW3_DRIVER_CACHE"
-export GOW3_ANDROID_INPUT=1 GOW3_PAD_FILE="$base/android-pad.state" GOW3_PAD_QUIET=1
-export GOW3_IME_FILE="$base/ime.request" GOW3_AUDIO_FIFO="$base/audio.fifo"
-export GOW3_PRESENT_SOCKET="$base/present.sock"
-export GOW3_READBACK_LINEAR=1
-export GOW3_COPY_GPU_BUFFERS=1
 probe="$runtime/bin/gow3-probe"
 case ${1:-game} in vulkan) exec "$probe" --vulkan-only ;; esac
 out="$base/out"
