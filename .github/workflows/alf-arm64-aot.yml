@@ -52,6 +52,8 @@ jobs:
           s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port Alf - ARM64 AOT Test"')
           p.write_text(s)
           PY
+      - name: Apply Alf performance core selector
+        run: python3 tools/android/aot-baseline/apply_cpu_overlay.py upstream
       - name: Assemble AOT-only launcher
         run: |
           cd upstream
