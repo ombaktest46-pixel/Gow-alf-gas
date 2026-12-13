@@ -24,7 +24,7 @@ internal fun AlfLinuxDriverCard() {
     val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
     val root = remember(context) { File(context.filesDir, "alf-linux-drivers") }
     var values by remember { mutableStateOf(Gow3Ini.read(config)) }
-    var installed by remember { mutableStateOf(root.listFiles()?.filter { it.isDirectory && File(it, "libvulkan_freedreno.so").isFile }?.map { it.name }?.sorted() ?: emptyList()) }
+    var installed by remember { mutableStateOf<List<String>>(root.listFiles()?.filter { it.isDirectory && File(it, "libvulkan_freedreno.so").isFile }?.map { it.name }?.sorted() ?: emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
