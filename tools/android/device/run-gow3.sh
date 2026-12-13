@@ -186,7 +186,13 @@ PYTHONHOME="$host/usr" "$loader" "$python" "$base/scripts/patches.py" --out "$ou
 cd "$base"
 echo "God of War III: starting (DMEM ${GOW3_DMEM_MB} MiB, vblank ${GOW3_VBLANK_HZ} Hz)"
 rc=0
-"$loader" "$probe" "$out/boot-linked.bin" \
+case $(setting alf_scene_mip) in
+    1) export GOW3_ALF_SCENE_MIP=1 ;;
+    2) export GOW3_ALF_SCENE_MIP=2 ;;
+    3) export GOW3_ALF_SCENE_MIP=3 ;;
+    *) export GOW3_ALF_SCENE_MIP=0 ;;
+esac
+PYTHONHOME="$host/usr" "$loader" "$python" "$base/scripts/alf_launch.py" "$loader" "$probe" "$out/boot-linked.bin" \
     --content-profile "$out/content.bin" --patches "$out/patches.bin" \
     --app0 "$game" --user "$base/user" --timeout "${GOW3_TIMEOUT:-0}" || rc=$?
 # When an update view was created, its removal runs in the EXIT trap (the dumps stay untouched).
