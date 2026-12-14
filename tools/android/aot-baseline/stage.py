@@ -44,24 +44,78 @@ def validate(data):
             if "aot-compile" not in t.extractfile("gow3port/run-bionic.sh").read().decode():
                 raise ValueError("Compile-only entry missing")
 
+
+def patched_gpu(data, gpu, nm):
+    """Only the Snapdragon GPU changes. Preserve every other runtime member."""
+    import gzip
+    import subprocess
+    import tempfile
+    name = "gow3port/arm64/lib/libgow3gpu.so"
+    if gpu[:5] != b"\x7fELF\x02" or gpu[18:20] != b"\xb7\x00":
+        raise ValueError("Replacement GPU is not ARM64 ELF")
+    with tarfile.open(fileobj=io.BytesIO(data["assets/runtime.payload"]), mode="r:gz") as old:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            def symbols(content, filename, flag):
+                path = tmp / filename
+                path.write_bytes(content)
+                lines = subprocess.check_output([str(nm), "-D", "--format=posix", flag, str(path)], text=True)
+                return {line.split()[0] for line in lines.splitlines() if line.strip()}
+            original = symbols(old.extractfile(name).read(), "old.so", "--defined-only")
+            replacement = symbols(gpu, "new.so", "--defined-only")
+            imports = set()
+            for path in ("gow3port/arm64/bin/gow3-probe",
+                         "gow3port/arm64/lib/libgow3cpu.so",
+                         "gow3port/arm64/lib/libgow3present.so",
+                         "gow3port/arm64/lib/libbloodframe.so"):
+                imports |= symbols(old.extractfile(path).read(), Path(path).name, "--undefined-only")
+            if (imports & original) - replacement:
+                raise ValueError("New GPU lacks required runtime exports")
+        result = io.BytesIO()
+        with gzip.GzipFile(fileobj=result, mode="wb", mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as new:
+                count = 0
+                for member in old.getmembers():
+                    if member.name == name:
+                        if not member.isfile():
+                            raise ValueError("GPU member not a file")
+                        member.size = len(gpu)
+                        new.addfile(member, io.BytesIO(gpu))
+                        count += 1
+                    else:
+                        new.addfile(member, old.extractfile(member) if member.isfile() else None)
+                if count != 1:
+                    raise ValueError("Expected one Snapdragon GPU member")
+    data["assets/runtime.payload"] = result.getvalue()
+    data["assets/runtime.sha256"] = (sha(result.getvalue()) + "\n").encode()
+    return data
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["stage", "verify"])
     p.add_argument("baseline", type=Path)
     p.add_argument("target", type=Path)
+    p.add_argument("--gpu", type=Path)
+    p.add_argument("--llvm-nm", type=Path)
     a = p.parse_args()
+    if bool(a.gpu) != bool(a.llvm_nm):
+        p.error("--gpu and --llvm-nm must be used together")
     with a.baseline.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != BASE_SHA:
             raise ValueError("Upstream APK SHA mismatch")
     data = entries(a.baseline)
     validate(data)
+    if a.gpu:
+        data = patched_gpu(data, a.gpu.read_bytes(), a.llvm_nm)
+        validate(data)
     if a.mode == "verify":
         actual = entries(a.target)
         if any(actual.get(n) != b for n,b in data.items()):
             raise ValueError("Rebuilt APK changed upstream runtime/assets/native libraries")
         if set(n for n in actual if n.startswith("lib/")) != set(n for n in data if n.startswith("lib/")):
             raise ValueError("Unexpected native library")
-        print("AOT payload and native libraries identical to pinned upstream release")
+        print("Verified expected AOT payload and native libraries; no unapproved runtime changes")
         return
     for n,b in data.items():
         if n.startswith("assets/"):
