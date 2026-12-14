@@ -207,6 +207,19 @@ elif mode == "launcher":
                     Switch(checked = iniValues["alf_one_shader_worker"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("alf_one_shader_worker" to if (it) "1" else "0")) })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Fast readback (previous completed frame)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["stale_readback"] != "0" && iniValues["deferred_readback"] != "0",
+                        enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("deferred_readback" to "1",
+                            "stale_readback" to if (on) "1" else "0")) })
+                }
+                Text("Experimental A/B: CPU may see previous GPU readback data. Restart game to apply. Disable if lighting, effects or gameplay become incorrect.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                HomeAction("Restore combat scheduling (async / queue 2)", iconRes = R.drawable.ic_tune,
+                    enabled = !aotBusy && !pkgInstallBusy) {
+                    update(mapOf("async_shaders" to "1", "frames_queued" to "2",
+                        "alf_one_shader_worker" to "0"))
+                }
                 HomeAction("Stability test • 424p / 30 FPS", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("fps_limit" to "30", "engine_fps" to "60",
