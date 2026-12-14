@@ -120,6 +120,60 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
             sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias,
             coarse);""")
     cache = core / "texture_cache"
+    # Opt-in memory relief: use the existing eviction path and retain all
+    # readback, alias, age and resource-lifetime safeguards. No content removal.
+    gc = cache / "texture_cache.cpp"
+    replace(gc, "    bool clean_only = false;",
+        """    bool clean_only = false;
+    bool alf_bc_only = false;
+    static const bool alf_relief = [] {
+        const char* value = std::getenv("GOW3_ALF_TEXTURE_RELIEF");
+        return value && std::strcmp(value, "1") == 0;
+    }();""")
+    replace(gc, """        if (clean_only && True(image.flags & ImageFlagBits::GpuModified)) {
+            return false;
+        }
+        --num_deletions;""",
+        """        if (clean_only && True(image.flags & ImageFlagBits::GpuModified)) {
+            return false;
+        }
+        if (alf_bc_only) {
+            const auto fmt = image.info.pixel_format;
+            const bool compressed = fmt >= vk::Format::eBc1RgbUnormBlock &&
+                                    fmt <= vk::Format::eBc7SrgbBlock;
+            if (!compressed || !image.usage.texture || image.usage.storage ||
+                image.usage.render_target || image.usage.depth_target || image.usage.vo_surface ||
+                image.binding.is_bound || image.binding.is_target || image.scene_proxy ||
+                True(image.flags & ImageFlagBits::Aliased) || image.SafeToDownload()) {
+                return false;
+            }
+        }
+        --num_deletions;""")
+    replace(gc, "    if (low_memory && total_used_memory >= pressure_gc_memory) {",
+        """    // In the warning band, reclaim a small number of older, clean
+    // compressed sampled textures before the regular pressure pass is needed.
+    // They can be recreated from guest memory if reused. This does not change
+    // the driver's dynamic budget or bypass any synchronization.
+    if (alf_relief && low_memory && instance.CanReportMemoryUsage() &&
+        pressure_gc_memory > trigger_gc_memory && total_used_memory < pressure_gc_memory &&
+        gc_tick >= 24 && (gc_tick % 8 == 0)) {
+        configure(false);
+        clean_only = true;
+        alf_bc_only = true;
+        num_deletions = 8;
+        const auto before = gc_evictions;
+        lru_cache.ForEachItemBelow(gc_tick - 24, clean_up);
+        const auto reclaimed = gc_evictions - before;
+        if (reclaimed && gc_tick % 64 == 0) {
+            std::printf("ALF_TEXTURE_RELIEF clean_bc_evicted=%llu usage_mib=%llu pressure_mib=%llu\\n",
+                (unsigned long long)reclaimed, (unsigned long long)(total_used_memory >> 20),
+                (unsigned long long)(pressure_gc_memory >> 20));
+        }
+        alf_bc_only = false;
+        clean_only = false;
+        if (total_used_memory < trigger_gc_memory) return;
+    }
+    if (low_memory && total_used_memory >= pressure_gc_memory) {""")
     replace(cache / "texture_cache.h",
         "bool is_depth, float extra_lod_bias = 0.0f);",
         "bool is_depth, float extra_lod_bias = 0.0f, int alf_coarse = 0);")
@@ -215,6 +269,13 @@ elif mode == "launcher":
                             "stale_readback" to if (on) "1" else "0")) })
                 }
                 Text("Experimental A/B: CPU may see previous GPU readback data. Restart game to apply. Disable if lighting, effects or gameplay become incorrect.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Texture memory relief (experimental)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_texture_relief"] == "1",
+                        enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("alf_texture_relief" to if (on) "1" else "0")) })
+                }
+                Text("Earlier bounded eviction of older clean compressed sampled textures under low-memory pressure. Does not remove visible assets. May increase reloads; compare OFF/ON after restart.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Restore combat scheduling (async / queue 2)", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("async_shaders" to "1", "frames_queued" to "2",
@@ -259,6 +320,7 @@ elif mode == "launcher":
                 !GpuDriverManager.useMaliRuntime(this)) {
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
                 if ("1".equals(setting("alf_one_shader_worker"))) env.put("GOW3_GPU_COMPILER_WORKERS","1");
+                if ("1".equals(setting("alf_texture_relief"))) env.put("GOW3_ALF_TEXTURE_RELIEF","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
             }''')
