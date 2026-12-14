@@ -156,6 +156,13 @@ elif mode == "launcher":
                     }
                 }
                 Text("Read-only relative file names and sizes go into exported logs. No game file is changed or copied.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Async shaders", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["async_shaders"] != "0",
+                        enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("async_shaders" to if (on) "1" else "0")) })
+                }
+                Text("A/B stability test: turn asynchronous shader work off without changing other settings. Restart game to apply.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Restore combat scheduling (async / queue 2)", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("async_shaders" to "1", "frames_queued" to "2",
