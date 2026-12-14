@@ -47,6 +47,10 @@ jobs:
           set -eo pipefail
           python3 tools/android/aot-baseline/apply_graphics_overlay.py native native-source
           cd native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shim tests/test_ub2_cpu_policy.cpp -o /tmp/alf-cpu-policy
+          env -u BB_AOT /tmp/alf-cpu-policy
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_dense_cpu_policy.cpp -o /tmp/alf-dense-policy
+          /tmp/alf-dense-policy
           export GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865"
           export GOW3_BIONIC_HEADERS="$CONDA_PREFIX"
           bash ci/setup-deps.sh "$CONDA_PREFIX"

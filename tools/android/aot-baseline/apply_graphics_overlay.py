@@ -11,6 +11,54 @@ def replace(path, before, after):
 mode, root = sys.argv[1], Path(sys.argv[2])
 if mode == "native":
     core = root / "gpu/shadps4/video_core"
+    # Exact-key cache: more slots reduce collision churn in dense combat scenes.
+    # A miss still follows the original map update, and retirement forgets the entry.
+    dense = core / "buffer_cache/ub2_dense_cpu_policy.h"
+    replace(dense, "std::array<Stamp, 4> stamps{};", "std::array<Stamp, 32> stamps{};")
+    replace(dense, "return stamps[(reinterpret_cast<std::uintptr_t>(arena) >> 4) & 3];",
+        """const auto key = reinterpret_cast<std::uintptr_t>(arena) >> 4;
+        return stamps[(key ^ (key >> 5) ^ (key >> 10)) & 31];""")
+    # Optional A870-style single-prime command processor placement. Do not
+    # infer CPU numbering: require read-only hardware frequency and a unique top tier.
+    policy = root / "gpu/shim/gow3_ub2_cpu_policy.h"
+    replace(policy, "struct Policy {", """inline bool SelectSinglePrime(const cpu_set_t& allowed, const Scores& scores, cpu_set_t& prime) {
+    CPU_ZERO(&prime);
+    if (CPU_COUNT(&allowed) < 4) return false;
+    unsigned long long best=0, runner_up=0;
+    int chosen=-1;
+    for (int c=0;c<CPU_SETSIZE;++c) {
+        if (!CPU_ISSET(c,&allowed)) continue;
+        if (!scores[c]) return false;
+        if (scores[c]>best) { runner_up=best; best=scores[c]; chosen=c; }
+        else if (scores[c]>runner_up) runner_up=scores[c];
+    }
+    if (chosen<0 || !runner_up || best<=runner_up || best-runner_up<runner_up/10) return false;
+    CPU_SET(chosen,&prime);
+    return true;
+}
+
+struct Policy {""")
+    replace(policy, "        Scores scores{};\n        for (const char* field", """        Scores scores{};
+        const char* alf=std::getenv("GOW3_ALF_COMBAT_CPU");
+        if (alf && std::strcmp(alf,"1")==0 &&
+            ReadScores(result.allowed,"cpufreq/cpuinfo_max_freq",scores) &&
+            SelectSinglePrime(result.allowed,scores,result.prime)) {
+            result.enabled=true;
+            result.source="alf-single-prime-frequency";
+            return result;
+        }
+        for (const char* field""")
+    replace(policy, '? "prime-pair" : "fallback"', '? (CPU_COUNT(&p.prime)==1 ? "single-prime" : "prime-pair") : "fallback"')
+    # The same policy already restores named host workers' inherited masks.
+    # Test its new selection rules alongside the existing two-prime tests.
+    cpu_test = root / "tests/test_ub2_cpu_policy.cpp"
+    replace(cpu_test, "    assert(!Get().enabled);", """    CPU_ZERO(&allowed);
+    for (int c=4;c<8;++c) { CPU_SET(c,&allowed); scores[c]=2420000; }
+    scores[7]=3200000;
+    assert(SelectSinglePrime(allowed,scores,pair) && CPU_COUNT(&pair)==1 && CPU_ISSET(7,&pair));
+    scores[6]=3200000; assert(!SelectSinglePrime(allowed,scores,pair));
+    scores[6]=0; assert(!SelectSinglePrime(allowed,scores,pair));
+    assert(!Get().enabled);""")
     renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
     replace(renderer,
         """    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&
@@ -119,6 +167,12 @@ elif mode == "launcher":
                         onCheckedChange = { update(mapOf("alf_very_low_texture" to if (it) "2" else "0")) })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Combat CPU boost (experimental)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_combat_cpu"] == "1", enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { update(mapOf("alf_combat_cpu" to if (it) "1" else "0")) })
+                }
+                Text("CPU boost places the GPU command thread on a verified faster prime core; other workers keep their allowed mask. Compare ON/OFF.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Combat diagnostics (CPU/GPU waits)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["perf_diagnostics"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("perf_diagnostics" to if (it) "1" else "0")) })
@@ -151,6 +205,7 @@ elif mode == "launcher":
         '''            GpuDriverManager.configureEnvironment(this,env);
             if ("com.gow3.android.bionic.ub2".equals(getPackageName()) &&
                 !GpuDriverManager.useMaliRuntime(this)) {
+                if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
             }''')
