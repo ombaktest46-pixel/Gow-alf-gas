@@ -10,27 +10,87 @@ def replace(path, before, after):
 
 mode, root = sys.argv[1], Path(sys.argv[2])
 if mode == "native":
-    renderer = root / "gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp"
-    # Keep the upstream world-pass predicate, but allow the separate Alf option
-    # on dense A6xx even when UB2 binding memo is disabled. No changes to guest
-    # geometry, depth samplers, memory allocations or UI render targets.
+    core = root / "gpu/shadps4/video_core"
+    renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
     replace(renderer,
-        "    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&",
+        """    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&
+        stage.sw_stage==Shader::SwStage::Fragment && db_desc.first &&
+        Regs().depth_control.depth_enable && !Regs().IsClipDisabled() &&
+        !upscaler->Enabled() && !FrameCapture::Active();""",
         """    static const bool alf_very_low=[] {
         const char* opt=std::getenv("GOW3_ALF_VERY_LOW_TEXTURE");
-        return opt && opt[0]=='1' && opt[1]=='\\0';
+        const bool enabled=opt && opt[0]=='1' && opt[1]=='\\0';
+        std::printf("ALF texture mode: %s\\n", enabled ? "Very Low v2" : "Original");
+        return enabled;
     }();
-    const bool world=(alf_very_low || (mip_opt && scheduler.Ub2BindingMemoEnabled())) &&""")
+    const bool scene=stage.sw_stage==Shader::SwStage::Fragment && db_desc.first &&
+        Regs().depth_control.depth_enable && !Regs().IsClipDisabled() &&
+        !FrameCapture::Active();
+    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() && scene &&
+        !upscaler->Enabled();
+    // Allow the explicit Alf quality override for depth-tested color scene
+    // draws even when the spatial upscaler is active. No compute or depth samplers.
+    const bool alf_scene=alf_very_low && scene && cb_descs[0].first;""")
     replace(renderer,
-        "ssharp.xy_min_filter!=AmdGpu::Filter::Point ? 0.5f : 0.0f;",
-        """ssharp.xy_min_filter!=AmdGpu::Filter::Point ? (alf_very_low ? 2.0f : 0.5f) : 0.0f;
-        if (alf_very_low && texture_bias > 0.0f) {
-            static const bool reported=[] {
-                std::printf("ALF: Very Low Texture scene LOD +2 active\\n");
-                return true;
-            }();
-            (void)reported;
-        }""")
+        """        const float texture_bias=world && !sampler.is_depth &&
+            ssharp.mip_filter!=AmdGpu::MipFilter::None &&
+            ssharp.xy_min_filter!=AmdGpu::Filter::Point ? 0.5f : 0.0f;
+        const auto vk_sampler = texture_cache.GetSampler(ssharp, Regs().ta_bc_base,
+            sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias);""",
+        """        const bool filtered=!sampler.is_depth &&
+            ssharp.mip_filter!=AmdGpu::MipFilter::None &&
+            ssharp.xy_min_filter!=AmdGpu::Filter::Point;
+        const bool coarse=alf_scene && filtered;
+        const float texture_bias=coarse ? 2.0f : (world && filtered ? 0.5f : 0.0f);
+        const auto vk_sampler = texture_cache.GetSampler(ssharp, Regs().ta_bc_base,
+            sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias,
+            coarse);""")
+    cache = core / "texture_cache"
+    replace(cache / "texture_cache.h",
+        "bool is_depth, float extra_lod_bias = 0.0f);",
+        "bool is_depth, float extra_lod_bias = 0.0f, bool alf_coarse = false);")
+    replace(cache / "texture_cache.h", "        bool depth{};\n    };\n    std::array<SamplerMemoEntry",
+        "        bool depth{};\n        bool alf_coarse{};\n    };\n    std::array<SamplerMemoEntry")
+    replace(cache / "texture_cache.cpp", "const bool is_depth, float extra_lod_bias) {",
+        "const bool is_depth, float extra_lod_bias, bool alf_coarse) {")
+    replace(cache / "texture_cache.cpp",
+        "u64(std::bit_cast<u32>(extra_lod_bias)));",
+        "u64(std::bit_cast<u32>(extra_lod_bias)) | (u64(alf_coarse) << 32));")
+    replace(cache / "texture_cache.cpp",
+        "memo.depth == is_depth && memo.lod_bias_bits == bias_bits &&",
+        "memo.depth == is_depth && memo.lod_bias_bits == bias_bits && memo.alf_coarse == alf_coarse &&")
+    replace(cache / "texture_cache.cpp",
+        "is_depth, extra_lod_bias);",
+        "is_depth, extra_lod_bias, alf_coarse);")
+    replace(cache / "texture_cache.cpp",
+        "handle, bias_bits, is_depth};",
+        "handle, bias_bits, is_depth, alf_coarse};")
+    replace(cache / "sampler.h", "float extra_lod_bias = 0.0f);",
+        "float extra_lod_bias = 0.0f, bool alf_coarse = false);")
+    replace(cache / "sampler.cpp", "#include <algorithm>",
+        "#include <algorithm>\n#include <atomic>\n#include <cstdio>")
+    replace(cache / "sampler.cpp", "float extra_lod_bias) {",
+        "float extra_lod_bias, bool alf_coarse) {")
+    replace(cache / "sampler.cpp",
+        "instance.IsAnisotropicFilteringSupported() && (game_anisotropy || force_anisotropy);",
+        "!alf_coarse && instance.IsAnisotropicFilteringSupported() && (game_anisotropy || force_anisotropy);")
+    replace(cache / "sampler.cpp", "    const vk::SamplerCreateInfo sampler_ci = {",
+        """    // A positive bias alone does not reliably affect explicit LOD sampling.
+    // Clamp the minimum mip to two only where the guest permits that range.
+    const float min_lod = alf_coarse
+        ? std::max(sampler.MinLod(), std::min(2.0f, sampler.MaxLod()))
+        : sampler.MinLod();
+    if (alf_coarse) {
+        static std::atomic<unsigned> total{0}, changed{0};
+        const auto n=total.fetch_add(1, std::memory_order_relaxed)+1;
+        if (min_lod > sampler.MinLod()) changed.fetch_add(1, std::memory_order_relaxed);
+        if (n <= 8 || n % 128 == 0) {
+            std::printf("ALF sampler v2: created=%u minMipRaised=%u guestMin=%.2f guestMax=%.2f effectiveMin=%.2f anisotropy=off\\n",
+                n, changed.load(std::memory_order_relaxed), sampler.MinLod(), sampler.MaxLod(), min_lod);
+        }
+    }
+    const vk::SamplerCreateInfo sampler_ci = {""")
+    replace(cache / "sampler.cpp", ".minLod = sampler.MinLod(),", ".minLod = min_lod,")
 elif mode == "launcher":
     src = root / "android-launcher/app/src/main/java"
     home = src / "com/gow3/android/feature/home/HomeScreen.kt"
@@ -46,7 +106,7 @@ elif mode == "launcher":
                         "Could not save graphics settings", Toast.LENGTH_SHORT).show()
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Very Low Texture (+2 scene LOD)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Text("Very Low Texture (minimum mip 2)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["alf_very_low_texture"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("alf_very_low_texture" to if (it) "1" else "0")) })
                 }
@@ -60,7 +120,7 @@ elif mode == "launcher":
                     Switch(checked = iniValues["patch_disable_soft_particles"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("patch_disable_soft_particles" to if (it) "1" else "0")) })
                 }
-                Text("Texture uses existing scene mipmaps; not smaller allocations. Effect patches require matching executable signatures and may require ARM64 recompilation.",
+                Text("Texture clamps eligible scene samplers to mip 2 when available and disables their anisotropy. Effect/particle patches require matching signatures; Compile ARM64 again after patch changes. Check logs for applied/skipped patches.",
                     color = LauncherColors.textMuted, fontSize = 12.sp)
             }
         }
