@@ -91,6 +91,48 @@ def patched_gpu(data, gpu, nm):
     return data
 
 
+
+def patched_fx(data, script):
+    """Add the opt-in FX overlay to Snapdragon's existing mod loader only."""
+    import gzip
+    name = "gow3port/scripts/mods.py"
+    added = "gow3port/scripts/alf_fx.py"
+    anchor = b"    print(build_overlay(args.game, args.out, layers))"
+    insertion = (b"    if args.enabled == '1':\n"
+                 b"        from alf_fx import extend_layers\n"
+                 b"        layers = extend_layers(args.game, args.out, layers, child=child,\n"
+                 b"                               mod_files=mod_files, game_path=game_path)\n")
+    result = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(data["assets/runtime.payload"]), mode="r:gz") as old:
+        members = old.getmembers()
+        if any(m.name == added for m in members):
+            raise ValueError("FX script already present")
+        if sum(m.name == name for m in members) != 1:
+            raise ValueError("Expected one mod loader in pinned runtime")
+        with gzip.GzipFile(fileobj=result, mode="wb", mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as new:
+                for member in members:
+                    content = old.extractfile(member) if member.isfile() else None
+                    if member.name == name:
+                        if content is None:
+                            raise ValueError("Mod loader is not a regular file")
+                        original = content.read()
+                        if original.count(anchor) != 1:
+                            raise ValueError("Unexpected pinned mod loader anchor")
+                        content = original.replace(anchor, insertion + anchor)
+                        compile(content, name, "exec")
+                        member.size = len(content)
+                        content = io.BytesIO(content)
+                    new.addfile(member, content)
+                compile(script, added, "exec")
+                extra = tarfile.TarInfo(added)
+                extra.mode = 0o644
+                extra.size = len(script)
+                new.addfile(extra, io.BytesIO(script))
+    data["assets/runtime.payload"] = result.getvalue()
+    data["assets/runtime.sha256"] = (sha(result.getvalue()) + "\n").encode()
+    return data
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["stage", "verify"])
@@ -98,6 +140,7 @@ def main():
     p.add_argument("target", type=Path)
     p.add_argument("--gpu", type=Path)
     p.add_argument("--llvm-nm", type=Path)
+    p.add_argument("--fx", type=Path)
     a = p.parse_args()
     if bool(a.gpu) != bool(a.llvm_nm):
         p.error("--gpu and --llvm-nm must be used together")
@@ -108,6 +151,9 @@ def main():
     validate(data)
     if a.gpu:
         data = patched_gpu(data, a.gpu.read_bytes(), a.llvm_nm)
+        validate(data)
+    if a.fx:
+        data = patched_fx(data, a.fx.read_bytes())
         validate(data)
     if a.mode == "verify":
         actual = entries(a.target)
