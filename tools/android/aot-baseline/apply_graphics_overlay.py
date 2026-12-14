@@ -84,6 +84,32 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
     assert(!AlfPrimeCapped(3000000,3187200));
     assert(!AlfPrimeCapped(0,3187200));
     assert(!Get().enabled);""")
+    # Expand exact-key memo capacity without changing validation/invalidation.
+    replace(core / "renderer_vulkan/vk_rasterizer.h",
+        "std::array<TargetMemo, 64> target_memo{};",
+        "std::array<TargetMemo, 128> target_memo{};")
+    replace(core / "texture_cache/texture_cache.h",
+        "std::array<SamplerMemoEntry, 64> sampler_memo{};",
+        "std::array<SamplerMemoEntry, 128> sampler_memo{};")
+    scheduler = core / "renderer_vulkan/vk_scheduler.cpp"
+    replace(scheduler, "    constexpr u64 MaxAndroidInFlightSubmissions = 8;",
+        """    static const u64 MaxAndroidInFlightSubmissions = [] {
+        const char* opt = std::getenv("GOW3_ALF_LIMIT_SUBMISSIONS");
+        const u64 count = opt && opt[0]=='1' && opt[1]=='\\0' ? 4 : 8;
+        if (std::getenv("GOW3_ANDROID_PORT"))
+            std::printf("ALF submission limit: %llu (bounded path only)\\n", (unsigned long long)count);
+        return count;
+    }();""")
+    replace(scheduler,
+        '    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");',
+        """    if (submit_result == vk::Result::eErrorDeviceLost) {
+        std::fprintf(stderr, "ALF_DEVICE_LOST submit_tick=%llu bounded=%d limit=%llu waits=%u signals=%u\\n",
+            (unsigned long long)signal_value, int(bounded_submit),
+            (unsigned long long)MaxAndroidInFlightSubmissions,
+            unsigned(info.num_wait_semas), unsigned(info.num_signal_semas));
+        std::fflush(stderr);
+    }
+    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");""")
     renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
     replace(renderer,
         """    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&
@@ -225,6 +251,8 @@ elif mode == "launcher":
     src = root / "android-launcher/app/src/main/java"
     home = src / "com/gow3/android/feature/home/HomeScreen.kt"
     game = src / "ro/cobrabm/fexdroid/GameActivity.java"
+    from shutil import copy2
+    copy2(Path(__file__).resolve().parent / "AlfAssetInventory.java", game.parent)
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
@@ -276,6 +304,26 @@ elif mode == "launcher":
                         onCheckedChange = { on -> update(mapOf("alf_texture_relief" to if (on) "1" else "0")) })
                 }
                 Text("Earlier bounded eviction of older clean compressed sampled textures under low-memory pressure. Does not remove visible assets. May increase reloads; compare OFF/ON after restart.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("GPU submission limit: 4 (Gaia A/B)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_limit_submissions"] == "1",
+                        enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("alf_limit_submissions" to if (on) "1" else "0")) })
+                }
+                Text("Reduces outstanding Vulkan submissions from 8 to 4. May reduce transient pressure or increase waits; no fence bypass.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                var scanBusy by remember { mutableStateOf(false) }
+                HomeAction("Scan game assets for modding", iconRes = R.drawable.ic_tune,
+                    enabled = !scanBusy && !aotBusy && !pkgInstallBusy && gameDir != null) {
+                    val dir = gameDir
+                    if (dir != null) {
+                        scanBusy = true
+                        ro.cobrabm.fexdroid.AlfAssetInventory.scan(context.applicationContext, dir) { message ->
+                            scanBusy = false
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                Text("Read-only relative file names and sizes go into exported logs. No game file is changed or copied.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Restore combat scheduling (async / queue 2)", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("async_shaders" to "1", "frames_queued" to "2",
@@ -321,6 +369,7 @@ elif mode == "launcher":
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
                 if ("1".equals(setting("alf_one_shader_worker"))) env.put("GOW3_GPU_COMPILER_WORKERS","1");
                 if ("1".equals(setting("alf_texture_relief"))) env.put("GOW3_ALF_TEXTURE_RELIEF","1");
+                if ("1".equals(setting("alf_limit_submissions"))) env.put("GOW3_ALF_LIMIT_SUBMISSIONS","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
             }''')
