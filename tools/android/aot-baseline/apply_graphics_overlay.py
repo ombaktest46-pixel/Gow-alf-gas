@@ -49,6 +49,28 @@ struct Policy {""")
         }
         for (const char* field""")
     replace(policy, '? "prime-pair" : "fallback"', '? (CPU_COUNT(&p.prime)==1 ? "single-prime" : "prime-pair") : "fallback"')
+    # Release an optional single-prime pin when Android cuts its frequency cap.
+    # Never change cpusets/governors; restore only the original permitted mask.
+    replace(policy, "inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr) {",
+        """inline bool AlfPrimeCapped(unsigned long long limit, unsigned long long hardware) {
+    return limit && hardware && limit < hardware - hardware / 4;
+}
+inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr) {""")
+    replace(policy, "        if (recorder_spin_us && limit && hardware) {",
+        """        const auto& placement=Get();
+        if (std::strcmp(role,"GpuComm")==0 && placement.enabled &&
+            std::strcmp(placement.source,"alf-single-prime-frequency")==0 &&
+            AlfPrimeCapped(limit,hardware)) {
+            cpu_set_t current{};
+            if (sched_getaffinity(0,sizeof(current),&current)==0 && SameMask(current,placement.prime)) {
+                if (sched_setaffinity(0,sizeof(placement.allowed),&placement.allowed)==0) {
+                    cpu_set_t effective{};
+                    if (sched_getaffinity(0,sizeof(effective),&effective)==0)
+                        Report(role,"alf-cap-release",effective,placement.source);
+                }
+            }
+        }
+        if (recorder_spin_us && limit && hardware) {""")
     # The same policy already restores named host workers' inherited masks.
     # Test its new selection rules alongside the existing two-prime tests.
     cpu_test = root / "tests/test_ub2_cpu_policy.cpp"
@@ -58,6 +80,9 @@ struct Policy {""")
     assert(SelectSinglePrime(allowed,scores,pair) && CPU_COUNT(&pair)==1 && CPU_ISSET(7,&pair));
     scores[6]=3200000; assert(!SelectSinglePrime(allowed,scores,pair));
     scores[6]=0; assert(!SelectSinglePrime(allowed,scores,pair));
+    assert(AlfPrimeCapped(1401600,3187200));
+    assert(!AlfPrimeCapped(3000000,3187200));
+    assert(!AlfPrimeCapped(0,3187200));
     assert(!Get().enabled);""")
     renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
     replace(renderer,
@@ -171,12 +196,26 @@ elif mode == "launcher":
                     Switch(checked = iniValues["alf_combat_cpu"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("alf_combat_cpu" to if (it) "1" else "0")) })
                 }
-                Text("CPU boost places the GPU command thread on a verified faster prime core; other workers keep their allowed mask. Compare ON/OFF.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Text("CPU boost uses a verified prime core and releases its pin if the OS caps clock below 75% of hardware maximum. Other workers keep their allowed mask.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Combat diagnostics (CPU/GPU waits)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["perf_diagnostics"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("perf_diagnostics" to if (it) "1" else "0")) })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Shader workers: 1 (lower CPU contention)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_one_shader_worker"] == "1", enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { update(mapOf("alf_one_shader_worker" to if (it) "1" else "0")) })
+                }
+                HomeAction("Stability test • 424p / 30 FPS", iconRes = R.drawable.ic_tune,
+                    enabled = !aotBusy && !pkgInstallBusy) {
+                    update(mapOf("fps_limit" to "30", "engine_fps" to "60",
+                        "render_resolution" to "424p", "alf_combat_cpu" to "0",
+                        "alf_one_shader_worker" to "1", "frames_queued" to "1",
+                        "async_shaders" to "0", "stale_readback" to "0",
+                        "perf_diagnostics" to "1", "alf_very_low_texture" to "0"))
+                }
+                Text("Stability test keeps existing effect patches and driver; disables Alf texture override and async shader work for isolation. Re-enable options individually after testing. Turn frame generation off manually.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Combat preset • 424p / 60 FPS", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
@@ -206,8 +245,22 @@ elif mode == "launcher":
             if ("com.gow3.android.bionic.ub2".equals(getPackageName()) &&
                 !GpuDriverManager.useMaliRuntime(this)) {
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
+                if ("1".equals(setting("alf_one_shader_worker"))) env.put("GOW3_GPU_COMPILER_WORKERS","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
             }''')
+    # Retain the complete failing session across manual restart. Do not suppress
+    # device lost, attempt to reuse dead Vulkan handles, or automatically loop.
+    replace(game,
+        "                        game=null;\n                        // run-gow3.sh exits 4",
+        """                        if (code==23) {
+                            try {
+                                java.nio.file.Files.copy(new File(BASE,"logs/android-game.log").toPath(),
+                                    new File(BASE,"logs/last-gpu-assertion.log").toPath(),
+                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            } catch (java.io.IOException ignored) {}
+                        }
+                        game=null;
+                        // run-gow3.sh exits 4""")
 else:
     raise ValueError(mode)
