@@ -15,8 +15,8 @@ def replace(path, before, after):
 replace(home,
     '        HomeSection(stringResource(R.string.home_section_video)) {',
     '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF STABILITY • ORIGINAL RENDERER") {
-                Text("Original native renderer and AOT. Test one option at a time; changes apply at the next game launch.", color = LauncherColors.textMuted, fontSize = 12.sp)
+            HomeSection("ALF STABILITY • TEXTURE ONLY") {
+                Text("Original AOT and scheduler; texture-only native overlay. Test one option at a time; changes apply at the next game launch.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 fun update(values: Map<String, String>) {
                     if (!applyChanges(values)) Toast.makeText(context,
                         "Could not save stability settings", Toast.LENGTH_SHORT).show()
@@ -69,7 +69,7 @@ replace(game,
                     env.put("GOW3_UB2_EARLY_COPY_KICK","0");
                     env.put("GOW3_UB2_COMPACT_KICK","0");
                 }
-                android.util.Log.i("GoW3", "ALF_STABILITY original_renderer=1 no_memo="+noMemo+
+                android.util.Log.i("GoW3", "ALF_STABILITY texture_only=1 no_memo="+noMemo+
                     " serial="+serial+" no_early_kicks="+noKicks);
             }''')
 print("Stability launcher overlay applied")
