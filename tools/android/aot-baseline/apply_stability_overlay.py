@@ -15,7 +15,7 @@ def replace(path, before, after):
 replace(home,
     '        HomeSection(stringResource(R.string.home_section_video)) {',
     '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF STABILITY • V5.0") {
+            HomeSection("ALF STABILITY • V5.1") {
                 Text("Original AOT and scheduler; opt-in V4 native optimizations. Test one option at a time; changes apply at the next game launch.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 fun update(values: Map<String, String>) {
                     if (!applyChanges(values)) Toast.makeText(context,

@@ -143,8 +143,9 @@ def patched_trace(data, script):
     name = "gow3port/run-bionic.sh"
     added = "gow3port/scripts/alf_wad_trace.py"
     anchor = b'"$probe" "$@" --content-profile "$out/content.bin"'
-    insertion = (b'echo "ALF_V50 launch async=$(setting async_shaders) trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
+    insertion = (b'echo "ALF_V51 launch async=$(setting async_shaders) trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
                  b'echo "ALF_CPU requested_mask=\x24{GOW3_ALF_CPU_MASK:-auto}"\n'
+                 b'echo "ALF_CPU role_balance=\x24{GOW3_ALF_ROLE_SPLIT:-0} cpu_batch=\x24{GOW3_ALF_CPU_BATCH:-0} gc_accounting=\x24{GOW3_ALF_GC_ACCOUNTING:-0}"\n'
                  b'case "' + b'$' + b'{GOW3_ALF_CPU_MASK:-}" in\n'
                  b'  [0-9a-f]|[0-9a-f][0-9a-f])\n'
                  b'    /system/bin/taskset -p "$GOW3_ALF_CPU_MASK" "$$" || echo "ALF_CPU final affinity rejected"\n'

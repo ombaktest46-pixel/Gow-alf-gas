@@ -17,6 +17,14 @@ import ro.cobrabm.fexdroid.AlfCpuAffinity
 internal fun AlfCpuCoreSelector(enabled: Boolean) {
     val context = LocalContext.current
     var mask by remember { mutableIntStateOf(AlfCpuAffinity.selected(context)) }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences("alf_performance", android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "cpu_mask") mask = AlfCpuAffinity.selected(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     fun save(next: Int) {
         if (AlfCpuAffinity.select(context, next)) mask = next
         else Toast.makeText(context, "Could not save CPU core selection", Toast.LENGTH_SHORT).show()
