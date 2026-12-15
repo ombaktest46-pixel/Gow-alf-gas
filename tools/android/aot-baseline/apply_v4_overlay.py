@@ -222,7 +222,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4.4 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.5 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -283,11 +283,11 @@ elif mode == "launcher":
                     update(v4Options.associate { it.first to "0" } + mapOf("alf_limit_submissions" to "0"))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Trace active WAD files (vegetation diagnosis)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Text("WAD diagnosis (engine log)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["alf_wad_trace"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { on -> update(mapOf("alf_wad_trace" to if (on) "1" else "0")) })
                 }
-                Text("Tracks WAD open events via directory watches for up to five minutes, without /proc/children. May miss early events or be blocked by storage. Diagnostic only; turn off for FPS testing.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Text("HUD reads engine WAD_STATS whenever present. No background Python watcher; the diagnostic switch only records the requested mode.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Limit GPU in-flight submissions to 4 (experimental)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["alf_limit_submissions"] == "1", enabled = !aotBusy && !pkgInstallBusy,
@@ -326,7 +326,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4.4 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.5 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
