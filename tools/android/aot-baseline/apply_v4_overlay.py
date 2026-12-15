@@ -11,6 +11,15 @@ def replace(path, before, after):
 mode, root = sys.argv[1], Path(sys.argv[2])
 if mode == "native":
     core = root / "gpu/shadps4/video_core"
+    replace(core / "renderer_vulkan/vk_scheduler.cpp",
+        "    constexpr u64 MaxAndroidInFlightSubmissions = 8;",
+        """    static const u64 MaxAndroidInFlightSubmissions = [] {
+        const char* opt = std::getenv("GOW3_ALF_SUBMIT_LIMIT");
+        const u64 limit = opt && opt[0]=='1' && opt[1]=='\\0' ? 4 : 8;
+        std::printf("ALF_V42 submission_limit=%llu\\n", static_cast<unsigned long long>(limit));
+        return limit;
+    }();""")
+
     # Exact-key memo expansions. OFF retains the upstream hash/index path.
     dense = core / "buffer_cache/ub2_dense_cpu_policy.h"
     replace(dense, "#include <cstdint>", "#include <cstdint>\n#include <cstdlib>")
@@ -213,7 +222,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.2 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -271,7 +280,7 @@ elif mode == "launcher":
                 Text("Cache expansions are individually opt-in and keep exact-key validation. Target/sampler caches require command-state cache enabled. FX switches generate reversible overlays only for verified original/V1/V2 archives; they mute four named textures, not emitters or geometry. Game files stay untouched. Keep WAD mods enabled; cached copies consume disk space. Disable FX if a combat cue disappears.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Reset V4 experimental optimizations", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
-                    update(v4Options.associate { it.first to "0" })
+                    update(v4Options.associate { it.first to "0" } + mapOf("alf_limit_submissions" to "0"))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Trace active WAD files (vegetation diagnosis)", Modifier.weight(1f), color = LauncherColors.textPrimary)
@@ -279,6 +288,12 @@ elif mode == "launcher":
                         onCheckedChange = { on -> update(mapOf("alf_wad_trace" to if (on) "1" else "0")) })
                 }
                 Text("Samples open WAD filenames for up to five minutes. Diagnostic only; turn off for performance testing. Android may deny access.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Limit GPU in-flight submissions to 4 (experimental)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_limit_submissions"] == "1", enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("alf_limit_submissions" to if (on) "1" else "0")) })
+                }
+                Text("Uses the existing timeline wait, with a smaller queue limit. May reduce FPS; OFF restores 8. Does not recover a lost device.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 var scanBusy by remember { mutableStateOf(false) }
                 HomeAction("Scan game assets for modding", iconRes = R.drawable.ic_tune,
                     enabled = !scanBusy && !aotBusy && !pkgInstallBusy && gameDir != null) {
@@ -311,7 +326,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4 extreme preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.2 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
@@ -319,6 +334,8 @@ elif mode == "launcher":
                         "fps_limit" to "60", "engine_fps" to "60",
                         "async_shaders" to "0", "frames_queued" to "2",
                         "alf_disable_binding_memo" to "0", "alf_disable_record_thread" to "0",
+                        "alf_disable_early_kicks" to "1", "alf_wad_trace" to "0",
+                        "deferred_readback" to "1", "stale_readback" to "1",
                         "alf_dense_cache" to "1", "alf_target_cache" to "1", "alf_sampler_cache" to "1",
                         "alf_combat_cpu" to "0", "alf_combat_fx" to "0", "alf_ambient_fx" to "0",
                         "alf_texture_relief" to "0", "alf_limit_submissions" to "0",
@@ -339,7 +356,7 @@ elif mode == "launcher":
                     Switch(checked = iniValues["patch_disable_soft_particles"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { update(mapOf("patch_disable_soft_particles" to if (it) "1" else "0")) })
                 }
-                Text("V4: mip 2/4, optional native cache capacities, adaptive CPU affinity and verified visual FX textures. Original submission and eviction policy preserved. Guest patches require validated signatures; recompile ARM64 when requested. Draw distance and object removal are not implemented.",
+                Text("V4: mip 2/4, optional native cache capacities, adaptive CPU affinity and verified visual FX textures. Optional submission limit 4; original eviction policy preserved. Guest patches require validated signatures; recompile ARM64 when requested. Draw distance and object removal are not implemented.",
                     color = LauncherColors.textMuted, fontSize = 12.sp)
             }
         }
@@ -357,6 +374,7 @@ elif mode == "launcher":
                 if ("1".equals(setting("alf_combat_fx"))) env.put("GOW3_ALF_COMBAT_FX","1");
                 if ("1".equals(setting("alf_ambient_fx"))) env.put("GOW3_ALF_AMBIENT_FX","1");
                 if ("1".equals(setting("alf_wad_trace"))) env.put("GOW3_ALF_WAD_TRACE","1");
+                if ("1".equals(setting("alf_limit_submissions"))) env.put("GOW3_ALF_SUBMIT_LIMIT","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
                 android.util.Log.i("GoW3", "ALF_V4 async_shaders="+setting("async_shaders")+
