@@ -130,7 +130,7 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
     assert(!AlfPrimeCapped(3000000,3187200));
     assert(!AlfPrimeCapped(0,3187200));
     assert(!Get().enabled);""")
-    # V4.8: enforce the explicit launcher mask on named host workers only.
+    # V4.9: enforce the explicit launcher mask on named host workers only.
     replace(policy, "inline void ApplyPrimeAffinity(const char* role) {", """inline bool AlfIntersectMask(const cpu_set_t& current, unsigned long requested, cpu_set_t& target) {
     CPU_ZERO(&target);
     for (int c=0;c<8;++c)
@@ -182,7 +182,7 @@ inline void ApplyPrimeAffinity(const char* role) {
     CPU_ZERO(&allowed); CPU_SET(3,&allowed);
     assert(!AlfIntersectMask(allowed,0xf0,pair));
     assert(!Get().enabled);""")
-    # V4.8: partition only verified host thread roles within the current mask.
+    # V4.9: partition only verified host thread roles within the current mask.
     # Discover tiers from hardware frequency, never assume CPU numbering.
     replace(policy, "inline void AlfRespectSelectedMask(const char* role) {", """inline bool AlfRoleMask(const char* role, const cpu_set_t& allowed, const Scores& scores, cpu_set_t& target) {
     CPU_ZERO(&target);
@@ -255,7 +255,38 @@ inline void AlfRespectSelectedMask(const char* role) {""")
     assert(!AlfRoleMask("gow3:Copy0",allowed,scores,pair));
     scores.fill(2000); assert(!AlfRoleMask("GpuComm",allowed,scores,pair));
     assert(!Get().enabled);""")
+    # V4.9 opt-in: larger non-forced recording batches and fewer repeated
+    # read-only draw classification checks. Mandatory kicks stay untouched.
+    scheduler = core / "renderer_vulkan/vk_scheduler.cpp"
+    replace(scheduler, "    if (!force && full_chunks.empty() && CurrentChunk().Size() < 32 * 1024) {",
+        """    static const bool alf_batch = [] {
+        const char* opt=std::getenv("GOW3_ALF_CPU_BATCH");
+        return std::getenv("BB_AOT") && opt && std::strcmp(opt,"1")==0;
+    }();
+    const size_t alf_threshold=alf_batch ? 48 * 1024 : 32 * 1024;
+    if (!force && full_chunks.empty() && CurrentChunk().Size() < alf_threshold) {
+#ifdef __ANDROID__
+        // Preserve upstream early handoff for outstanding host copies.
+        // Other optional early kicks are suppressed in batch mode.
+        if (alf_batch && host_copies_done.Value() >= host_copies_issued) return;
+#endif""")
+    replace(policy, "            *recorder_spin_us = limit * 5 < hardware * 4 ? 8u : 20u;",
+        """            static const bool alf_spin=[] {
+                const char* opt=std::getenv("GOW3_ALF_CPU_BATCH");
+                return opt && std::strcmp(opt,"1")==0;
+            }();
+            *recorder_spin_us = alf_spin && limit < hardware/2 ? 4u :
+                (limit * 5 < hardware * 4 ? 8u : 20u);""")
     renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
+    replace(renderer, """    const bool pipelined = UseDrawPipe();
+    if (pipelined && !FilterDrawPasses() &&
+        !Gow3Toggle::Disabled(Gow3Toggle::PipelinedMemoryWrites)) {""",
+        """    const bool pipelined = UseDrawPipe();
+    const bool initial_pass = pipelined && FilterDrawPasses();
+    if (pipelined && !initial_pass &&
+        !Gow3Toggle::Disabled(Gow3Toggle::PipelinedMemoryWrites)) {""")
+    replace(renderer, "    if (!pipelined || !FilterDrawPasses()) {",
+        "    if (!initial_pass) {")
     replace(renderer,
         """    const bool world=mip_opt && scheduler.Ub2BindingMemoEnabled() &&
         stage.sw_stage==Shader::SwStage::Fragment && db_desc.first &&
@@ -347,7 +378,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4.8 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.9 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -393,6 +424,7 @@ elif mode == "launcher":
                     "alf_sampler_cache" to "Sampler cache (128 entries)",
                     "alf_combat_cpu" to "Adaptive combat CPU boost (experimental)",
                     "alf_role_split" to "CPU thread split (use all 8 cores, experimental)",
+                    "alf_cpu_batch" to "CPU Ultra Lite (48 KiB recording batch, experimental)",
                     "alf_combat_fx" to "Mute weapon smoke / steam textures (experimental)",
                     "alf_ambient_fx" to "Mute decorative brazier steam / sparks (experimental)"
                 )
@@ -452,7 +484,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4.8 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.9 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
@@ -499,6 +531,7 @@ elif mode == "launcher":
                 if ("1".equals(setting("alf_sampler_cache"))) env.put("GOW3_ALF_SAMPLER_CACHE","1");
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
                 if ("1".equals(setting("alf_role_split"))) env.put("GOW3_ALF_ROLE_SPLIT","1");
+                if ("1".equals(setting("alf_cpu_batch"))) env.put("GOW3_ALF_CPU_BATCH","1");
                 if ("1".equals(setting("alf_combat_fx"))) env.put("GOW3_ALF_COMBAT_FX","1");
                 if ("1".equals(setting("alf_ambient_fx"))) env.put("GOW3_ALF_AMBIENT_FX","1");
                 if ("1".equals(setting("alf_wad_trace"))) env.put("GOW3_ALF_WAD_TRACE","1");
