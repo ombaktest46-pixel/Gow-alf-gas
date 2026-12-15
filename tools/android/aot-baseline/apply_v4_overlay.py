@@ -273,6 +273,12 @@ elif mode == "launcher":
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(v4Options.associate { it.first to "0" })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Trace active WAD files (vegetation diagnosis)", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["alf_wad_trace"] == "1", enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("alf_wad_trace" to if (on) "1" else "0")) })
+                }
+                Text("Samples open WAD filenames for up to five minutes. Diagnostic only; turn off for performance testing. Android may deny access.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 var scanBusy by remember { mutableStateOf(false) }
                 HomeAction("Scan game assets for modding", iconRes = R.drawable.ic_tune,
                     enabled = !scanBusy && !aotBusy && !pkgInstallBusy && gameDir != null) {
@@ -350,6 +356,7 @@ elif mode == "launcher":
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
                 if ("1".equals(setting("alf_combat_fx"))) env.put("GOW3_ALF_COMBAT_FX","1");
                 if ("1".equals(setting("alf_ambient_fx"))) env.put("GOW3_ALF_AMBIENT_FX","1");
+                if ("1".equals(setting("alf_wad_trace"))) env.put("GOW3_ALF_WAD_TRACE","1");
                 String level=setting("alf_very_low_texture");
                 if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);
                 android.util.Log.i("GoW3", "ALF_V4 async_shaders="+setting("async_shaders")+

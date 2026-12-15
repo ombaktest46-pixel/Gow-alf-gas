@@ -133,6 +133,45 @@ def patched_fx(data, script):
     data["assets/runtime.sha256"] = (sha(result.getvalue()) + "\n").encode()
     return data
 
+def patched_trace(data, script):
+    """Add optional read-only WAD tracing to the runner."""
+    import gzip
+    name = "gow3port/run-bionic.sh"
+    added = "gow3port/scripts/alf_wad_trace.py"
+    anchor = b'"$probe" "$@" --content-profile "$out/content.bin"'
+    insertion = (b'if [ "$' + b'{GOW3_ALF_WAD_TRACE:-0}" = 1 ]; then\n'
+                 b'    "$python" "$base/scripts/alf_wad_trace.py" "$$" &\n'
+                 b'fi\n')
+    result = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(data["assets/runtime.payload"]), mode="r:gz") as old:
+        members = old.getmembers()
+        if any(m.name == added for m in members):
+            raise ValueError("FX script already present")
+        if sum(m.name == name for m in members) != 1:
+            raise ValueError("Expected one mod loader in pinned runtime")
+        with gzip.GzipFile(fileobj=result, mode="wb", mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w") as new:
+                for member in members:
+                    content = old.extractfile(member) if member.isfile() else None
+                    if member.name == name:
+                        if content is None:
+                            raise ValueError("Mod loader is not a regular file")
+                        original = content.read()
+                        if original.count(anchor) != 1:
+                            raise ValueError("Unexpected pinned mod loader anchor")
+                        content = original.replace(anchor, insertion + anchor)
+                        member.size = len(content)
+                        content = io.BytesIO(content)
+                    new.addfile(member, content)
+                compile(script, added, "exec")
+                extra = tarfile.TarInfo(added)
+                extra.mode = 0o644
+                extra.size = len(script)
+                new.addfile(extra, io.BytesIO(script))
+    data["assets/runtime.payload"] = result.getvalue()
+    data["assets/runtime.sha256"] = (sha(result.getvalue()) + "\n").encode()
+    return data
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["stage", "verify"])
@@ -141,6 +180,7 @@ def main():
     p.add_argument("--gpu", type=Path)
     p.add_argument("--llvm-nm", type=Path)
     p.add_argument("--fx", type=Path)
+    p.add_argument("--trace", type=Path)
     a = p.parse_args()
     if bool(a.gpu) != bool(a.llvm_nm):
         p.error("--gpu and --llvm-nm must be used together")
@@ -154,6 +194,9 @@ def main():
         validate(data)
     if a.fx:
         data = patched_fx(data, a.fx.read_bytes())
+        validate(data)
+    if a.trace:
+        data = patched_trace(data, a.trace.read_bytes())
         validate(data)
     if a.mode == "verify":
         actual = entries(a.target)
