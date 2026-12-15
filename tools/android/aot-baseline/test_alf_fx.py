@@ -41,7 +41,7 @@ class FxTests(unittest.TestCase):
             self.assertIs(alf_fx.extend_layers(None,None,layers,child=None,mod_files=None,game_path=None),layers)
     def test_payload_exact_changes(self):
         raw=io.BytesIO()
-        old={'gow3port/scripts/mods.py':b'def main():\n    print(build_overlay(args.game, args.out, layers))\n',
+        old={'gow3port/scripts/mods.py':b'def build_overlay(game, out, layers):\n    owners = {}\n    overlay = game\n    if layers:\n        return overlay\n    return game\ndef main():\n    print(build_overlay(args.game, args.out, layers))\n',
              'gow3port/arm64/lib/libbbrecomp.so':b'original compiler'}
         with tarfile.open(fileobj=raw,mode='w:gz') as t:
             for n,b in old.items():
@@ -50,7 +50,10 @@ class FxTests(unittest.TestCase):
         stage.patched_fx(data,b'# test script\n')
         with tarfile.open(fileobj=io.BytesIO(data['assets/runtime.payload']),mode='r:gz') as t:
             self.assertEqual(t.extractfile('gow3port/arm64/lib/libbbrecomp.so').read(),old['gow3port/arm64/lib/libbbrecomp.so'])
-            self.assertIn(b'from alf_fx import extend_layers',t.extractfile('gow3port/scripts/mods.py').read())
+            loader=t.extractfile('gow3port/scripts/mods.py').read()
+            self.assertIn(b'from alf_fx import extend_layers',loader)
+            self.assertIn(b'ALF_WAD_MOUNT count=',loader)
+            compile(loader,'mods.py','exec')
             self.assertEqual(t.extractfile('gow3port/scripts/alf_fx.py').read(),b'# test script\n')
         self.assertEqual(data['assets/runtime.mali.payload'],b'mali')
         self.assertEqual(data['assets/runtime.sha256'].decode().strip(),stage.sha(data['assets/runtime.payload']))
