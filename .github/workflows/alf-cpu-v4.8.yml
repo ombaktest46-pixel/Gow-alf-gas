@@ -94,6 +94,17 @@ jobs:
           p = Path("upstream/android-launcher/settings.gradle.kts")
           s = p.read_text()
           s = s.replace('plugins {\n    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"\n}\n', '')
+          anchor = "pluginManagement {\n"
+          if s.count(anchor) != 1:
+              raise RuntimeError("Unexpected pluginManagement configuration")
+          s = s.replace(anchor, anchor + '''    resolutionStrategy {
+                  eachPlugin {
+                      if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") {
+                          useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${requested.version}")
+                      }
+                  }
+              }
+          ''')
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
@@ -116,7 +127,7 @@ jobs:
         run: |
           cd upstream
           for attempt in 1 2 3; do
-            if bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2; then
+            if bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --refresh-dependencies --stacktrace; then
               exit 0
             fi
             if [ "$attempt" = 3 ]; then exit 1; fi
