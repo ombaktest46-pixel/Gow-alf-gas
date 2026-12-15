@@ -120,6 +120,10 @@ def patched_fx(data, script):
                         if original.count(anchor) != 1:
                             raise ValueError("Unexpected pinned mod loader anchor")
                         content = original.replace(anchor, insertion + anchor)
+                        marker = b"        return overlay\n"
+                        if content.count(marker) != 1:
+                            raise ValueError("Unexpected overlay return")
+                        content = content.replace(marker, b"        print('ALF_WAD_MOUNT count=' + str(sum(key.endswith('.wad') for key in owners)), file=sys.stderr, flush=True)\n" + marker)
                         compile(content, name, "exec")
                         member.size = len(content)
                         content = io.BytesIO(content)
@@ -139,7 +143,7 @@ def patched_trace(data, script):
     name = "gow3port/run-bionic.sh"
     added = "gow3port/scripts/alf_wad_trace.py"
     anchor = b'"$probe" "$@" --content-profile "$out/content.bin"'
-    insertion = (b'echo "ALF_V43 launch async=$(setting async_shaders) trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
+    insertion = (b'echo "ALF_V44 launch async=$(setting async_shaders) trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
                  b'case "' + b'$' + b'{GOW3_ALF_CPU_MASK:-}" in\n'
                  b'  [0-9a-f]|[0-9a-f][0-9a-f])\n'
                  b'    /system/bin/taskset -p "$GOW3_ALF_CPU_MASK" "$$" || echo "ALF_CPU final affinity rejected"\n'

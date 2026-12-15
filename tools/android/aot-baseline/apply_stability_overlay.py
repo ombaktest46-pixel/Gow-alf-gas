@@ -15,7 +15,7 @@ def replace(path, before, after):
 replace(home,
     '        HomeSection(stringResource(R.string.home_section_video)) {',
     '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF STABILITY • V4.3") {
+            HomeSection("ALF STABILITY • V4.4") {
                 Text("Original AOT and scheduler; opt-in V4 native optimizations. Test one option at a time; changes apply at the next game launch.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 fun update(values: Map<String, String>) {
                     if (!applyChanges(values)) Toast.makeText(context,
@@ -24,8 +24,7 @@ replace(home,
                 val switches = listOf(
                     Triple("alf_disable_binding_memo", "Disable command-state cache", "0"),
                     Triple("alf_disable_record_thread", "Disable threaded recording (also disables cache)", "0"),
-                    Triple("alf_disable_early_kicks", "Disable early command handoffs", "0"),
-                    Triple("alf_disable_file_mods", "Temporarily disable WAD mods", "0")
+                    Triple("alf_disable_early_kicks", "Disable early command handoffs", "0")
                 )
                 for ((key, label, default) in switches) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -41,6 +40,13 @@ replace(home,
                             })
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Enable WAD Mods", Modifier.weight(1f), color = LauncherColors.textPrimary)
+                    Switch(checked = iniValues["load_mods"] != "0", enabled = !aotBusy && !pkgInstallBusy,
+                        onCheckedChange = { on -> update(mapOf("load_mods" to if (on) "1" else "0",
+                            "alf_disable_file_mods" to if (on) "0" else "1")) })
+                }
+                Text("Mounted WAD count is reported in the in-game Performance HUD.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 HomeAction("Set 30 FPS target", iconRes = R.drawable.ic_frames,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(FpsSelection.settings("30"))

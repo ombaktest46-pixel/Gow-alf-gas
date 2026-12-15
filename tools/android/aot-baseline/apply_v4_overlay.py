@@ -222,7 +222,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4.3 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.4 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -326,7 +326,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4.3 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.4 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
@@ -335,6 +335,7 @@ elif mode == "launcher":
                         "async_shaders" to "0", "frames_queued" to "2",
                         "alf_disable_binding_memo" to "0", "alf_disable_record_thread" to "0",
                         "alf_disable_early_kicks" to "1", "alf_wad_trace" to "0",
+                        "load_mods" to "1", "alf_disable_file_mods" to "0",
                         "deferred_readback" to "1", "stale_readback" to "1",
                         "alf_dense_cache" to "1", "alf_target_cache" to "1", "alf_sampler_cache" to "1",
                         "alf_combat_cpu" to "0", "alf_combat_fx" to "0", "alf_ambient_fx" to "0",
