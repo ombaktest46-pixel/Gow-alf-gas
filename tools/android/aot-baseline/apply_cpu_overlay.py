@@ -26,3 +26,12 @@ replace(java / "GameActivity.java",
         "        ProcessBuilder b=new ProcessBuilder(args).redirectErrorStream(true);",
         "        ProcessBuilder b=new ProcessBuilder(args).redirectErrorStream(true);\n        if (args.length > 2 && args[0].equals(\"/system/bin/sh\") && args[1].endsWith(\"/run-bionic.sh\") && args[2].equals(\"game\")) AlfCpuAffinity.apply(this, b);")
 print("Alf CPU selector overlay applied to both compile and game child processes")
+
+# Set the actual child environment after GameActivity clears it. Auto remains
+# unpinned, unless the user explicitly enables the host-role scheduling mode.
+replace(java / "GameActivity.java",
+        "            GpuDriverManager.configureEnvironment(this,env);",
+        """            GpuDriverManager.configureEnvironment(this,env);
+            String alfMask=AlfCpuAffinity.hex(AlfCpuAffinity.selected(this));
+            if (!alfMask.isEmpty()) env.put("GOW3_ALF_CPU_MASK",alfMask);
+            android.util.Log.i("GoW3","ALF_CPU requested="+(alfMask.isEmpty()?"auto":alfMask));""")

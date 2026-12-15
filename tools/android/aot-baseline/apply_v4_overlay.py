@@ -130,7 +130,7 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
     assert(!AlfPrimeCapped(3000000,3187200));
     assert(!AlfPrimeCapped(0,3187200));
     assert(!Get().enabled);""")
-    # V4.6: enforce the explicit launcher mask on named host workers only.
+    # V4.7: enforce the explicit launcher mask on named host workers only.
     replace(policy, "inline void ApplyPrimeAffinity(const char* role) {", """inline bool AlfIntersectMask(const cpu_set_t& current, unsigned long requested, cpu_set_t& target) {
     CPU_ZERO(&target);
     for (int c=0;c<8;++c)
@@ -144,12 +144,24 @@ inline void AlfRespectSelectedMask(const char* role) {
     const auto mask=std::strtoul(value,&end,16);
     if (*end || !mask || mask>255) return;
     cpu_set_t current{}, target{};
-    if (sched_getaffinity(0,sizeof(current),&current)!=0 ||
-        !AlfIntersectMask(current,mask,target) || SameMask(current,target)) return;
+    if (sched_getaffinity(0,sizeof(current),&current)!=0) return;
+    if (!AlfIntersectMask(current,mask,target)) {
+        static thread_local bool reported=false;
+        if (!reported) { Report(role,"alf-mask-unavailable",current,"launcher"); reported=true; }
+        return;
+    }
+    if (SameMask(current,target)) {
+        static thread_local bool reported=false;
+        if (!reported) { Report(role,"alf-mask-already-applied",current,"launcher"); reported=true; }
+        return;
+    }
     if (sched_setaffinity(0,sizeof(target),&target)==0) {
         cpu_set_t actual{};
         if (sched_getaffinity(0,sizeof(actual),&actual)==0)
             Report(role,"alf-selected-mask",actual,"launcher");
+    } else {
+        static thread_local bool reported=false;
+        if (!reported) { Report(role,"alf-mask-rejected",current,"launcher"); reported=true; }
     }
 }
 inline void ApplyPrimeAffinity(const char* role) {
@@ -262,7 +274,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4.6 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.7 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -366,7 +378,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4.6 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.7 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
