@@ -287,7 +287,7 @@ elif mode == "launcher":
                     Switch(checked = iniValues["alf_wad_trace"] == "1", enabled = !aotBusy && !pkgInstallBusy,
                         onCheckedChange = { on -> update(mapOf("alf_wad_trace" to if (on) "1" else "0")) })
                 }
-                Text("Samples open WAD filenames for up to five minutes. Diagnostic only; turn off for performance testing. Android may deny access.", color = LauncherColors.textMuted, fontSize = 12.sp)
+                Text("Tracks WAD open events via directory watches for up to five minutes, without /proc/children. May miss early events or be blocked by storage. Diagnostic only; turn off for FPS testing.", color = LauncherColors.textMuted, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Limit GPU in-flight submissions to 4 (experimental)", Modifier.weight(1f), color = LauncherColors.textPrimary)
                     Switch(checked = iniValues["alf_limit_submissions"] == "1", enabled = !aotBusy && !pkgInstallBusy,

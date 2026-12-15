@@ -140,7 +140,7 @@ def patched_trace(data, script):
     added = "gow3port/scripts/alf_wad_trace.py"
     anchor = b'"$probe" "$@" --content-profile "$out/content.bin"'
     insertion = (b'if [ "$' + b'{GOW3_ALF_WAD_TRACE:-0}" = 1 ]; then\n'
-                 b'    "$python" "$base/scripts/alf_wad_trace.py" "$$" &\n'
+                 b'    "$python" "$base/scripts/alf_wad_trace.py" "$game" "$$" &\n'
                  b'fi\n')
     result = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(data["assets/runtime.payload"]), mode="r:gz") as old:

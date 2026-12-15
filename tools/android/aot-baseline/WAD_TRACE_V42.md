@@ -1,0 +1,1 @@
+V4.2 inotify WAD open-event diagnostic replaces unavailable /proc children. Watches original/resolved overlay WAD directories; emits basenames only, bounded 300s/2048 events. Cannot attribute events exclusively to the game process; may miss early opens and Android storage may not emit events. No geometry removal or draw distance modification. No game files changed.
