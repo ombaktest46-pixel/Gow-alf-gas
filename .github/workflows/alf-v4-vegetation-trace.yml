@@ -4,7 +4,7 @@ on:
     branches: [alf-v4-vegetation-trace]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: alf-v4-vegetation-trace
   cancel-in-progress: true
@@ -144,3 +144,20 @@ jobs:
           path: |
             out/aot/GOW-Port-Alf-V4.1-Trace.apk
             out/aot/GOW-Port-Alf-V4.1-Trace.apk.sha256
+      - name: Publish signed APK directly to GitHub Releases
+        if: success() && github.ref == 'refs/heads/alf-v4-vegetation-trace'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="alf-v4.1-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" \
+            out/aot/GOW-Port-Alf-V4.1-Trace.apk \
+            out/aot/GOW-Port-Alf-V4.1-Trace.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "ALF V4.1 Trace - build ${GITHUB_RUN_NUMBER}" \
+            --notes "Signed and verified APK. Download the APK directly; no extraction required. Experimental vegetation diagnostics; no geometry removal." \
+            --prerelease --latest=false
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-Alf-V4.1-Trace.apk" >> "$GITHUB_STEP_SUMMARY"
