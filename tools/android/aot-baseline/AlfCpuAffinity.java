@@ -32,7 +32,7 @@ public final class AlfCpuAffinity {
             + "echo 'ALF CPU affinity applied'; "
             + "else echo 'ALF CPU affinity unavailable/rejected; retaining Android scheduling'; fi; "
             + "/system/bin/grep '^Cpus_allowed_list:' /proc/$$/status || true; "
-            + "exec \"$@\"");
+            + "export GOW3_ALF_CPU_MASK=\"$mask\"; exec \"$@\"");
         wrapped.add("alf-affinity");
         wrapped.add(mask);
         wrapped.addAll(original);

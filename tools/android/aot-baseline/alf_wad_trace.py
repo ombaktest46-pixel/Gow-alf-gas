@@ -52,6 +52,7 @@ def decode(data):
 
 def main(game, parent):
     start = time.monotonic()
+    emit("initializing inotify")
     libc = ctypes.CDLL("libc.so", use_errno=True)
     init = libc.inotify_init1
     init.argtypes = [ctypes.c_int]
@@ -65,10 +66,14 @@ def main(game, parent):
         return
     try:
         watched = {}
-        for folder in wad_dirs(Path(game)):
+        folders = wad_dirs(Path(game))
+        emit(f"candidate_dirs={len(folders)}")
+        for folder in folders:
             wd = add(fd, os.fsencode(folder), IN_OPEN)
             if wd >= 0:
                 watched[wd] = folder
+            else:
+                emit(f"watch_rejected errno={ctypes.get_errno()}")
         emit(f"start method=inotify watched_dirs={len(watched)} max_seconds=300")
         if not watched:
             emit("stop no_watchable_wad_directories")
