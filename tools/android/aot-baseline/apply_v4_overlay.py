@@ -130,7 +130,7 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
     assert(!AlfPrimeCapped(3000000,3187200));
     assert(!AlfPrimeCapped(0,3187200));
     assert(!Get().enabled);""")
-    # V4.7: enforce the explicit launcher mask on named host workers only.
+    # V4.8: enforce the explicit launcher mask on named host workers only.
     replace(policy, "inline void ApplyPrimeAffinity(const char* role) {", """inline bool AlfIntersectMask(const cpu_set_t& current, unsigned long requested, cpu_set_t& target) {
     CPU_ZERO(&target);
     for (int c=0;c<8;++c)
@@ -181,6 +181,79 @@ inline void ApplyPrimeAffinity(const char* role) {
     assert(!CPU_ISSET(3,&pair) && CPU_ISSET(7,&pair));
     CPU_ZERO(&allowed); CPU_SET(3,&allowed);
     assert(!AlfIntersectMask(allowed,0xf0,pair));
+    assert(!Get().enabled);""")
+    # V4.8: partition only verified host thread roles within the current mask.
+    # Discover tiers from hardware frequency, never assume CPU numbering.
+    replace(policy, "inline void AlfRespectSelectedMask(const char* role) {", """inline bool AlfRoleMask(const char* role, const cpu_set_t& allowed, const Scores& scores, cpu_set_t& target) {
+    CPU_ZERO(&target);
+    unsigned long long low=~0ULL, high=0, mid=0;
+    for (int c=0;c<CPU_SETSIZE;++c) {
+        if (!CPU_ISSET(c,&allowed)) continue;
+        if (!scores[c]) return false;
+        if (scores[c]<low) low=scores[c];
+        if (scores[c]>high) high=scores[c];
+    }
+    if (!high || low==high || high-low<low/5) return false;
+    for (int c=0;c<CPU_SETSIZE;++c)
+        if (CPU_ISSET(c,&allowed) && scores[c]>low && scores[c]<high && scores[c]>mid) mid=scores[c];
+    const bool command=std::strcmp(role,"GpuComm")==0;
+    const bool recorder=std::strcmp(role,"VkRecorder")==0 || std::strcmp(role,"gow3:VkRecorder")==0;
+    const bool io=std::strcmp(role,"gow3:DriverCache")==0 || std::strcmp(role,"shadPS4:PipelineCacheIO")==0;
+    if (!command && !recorder && !io) return false;
+    // Keep critical copy, pending-ops and compiler workers on their inherited mask.
+    for (int c=0;c<CPU_SETSIZE;++c) {
+        if (!CPU_ISSET(c,&allowed)) continue;
+        if ((command && scores[c]>low) ||
+            (recorder && (mid ? scores[c]==mid : scores[c]==high)) ||
+            (io && scores[c]==low)) CPU_SET(c,&target);
+    }
+    return CPU_COUNT(&target)>0;
+}
+inline bool AlfRoleEnabled() {
+    const char* opt=std::getenv("GOW3_ALF_ROLE_SPLIT");
+    return opt && std::strcmp(opt,"1")==0;
+}
+inline void AlfApplyRole(const char* role) {
+    if (!AlfRoleEnabled() || !std::getenv("BB_AOT")) return;
+    // Capture topology from the leader, not a previously narrowed worker.
+    static const auto topology=[] {
+        struct Topology { cpu_set_t allowed{}; Scores scores{}; bool valid=false; };
+        Topology t;
+        t.valid=sched_getaffinity(getpid(),sizeof(t.allowed),&t.allowed)==0 &&
+            ReadScores(t.allowed,"cpufreq/cpuinfo_max_freq",t.scores);
+        return t;
+    }();
+    if (!topology.valid) return;
+    cpu_set_t target{}, current{}, effective{};
+    if (!AlfRoleMask(role,topology.allowed,topology.scores,target) ||
+        sched_getaffinity(0,sizeof(current),&current)!=0) return;
+    // Never widen inherited affinity or override an OS-restricted mask.
+    for (int c=0;c<CPU_SETSIZE;++c)
+        if (!CPU_ISSET(c,&current)) CPU_CLR(c,&target);
+    if (!CPU_COUNT(&target)) return;
+    if (SameMask(current,target)) return;
+    if (sched_setaffinity(0,sizeof(target),&target)==0 &&
+        sched_getaffinity(0,sizeof(effective),&effective)==0)
+        Report(role,"alf-role-split",effective,"hardware-frequency");
+}
+inline void AlfRespectSelectedMask(const char* role) {""")
+    replace(policy, "    AlfRespectSelectedMask(role);\n    const auto& p = Get();", """    AlfRespectSelectedMask(role);
+    AlfApplyRole(role);
+    const auto& p = Get();
+    if (AlfRoleEnabled()) return;""")
+    replace(policy, "    AlfRespectSelectedMask(name);", """    AlfRespectSelectedMask(name);
+    AlfApplyRole(name);
+    if (AlfRoleEnabled()) return;""")
+    replace(policy, "    AlfRespectSelectedMask(role);\n    const auto cpu = Ns", """    AlfRespectSelectedMask(role);
+    AlfApplyRole(role);
+    const auto cpu = Ns""")
+    replace(cpu_test, "    assert(!Get().enabled);", """    CPU_ZERO(&allowed);
+    for(int c=0;c<8;++c) { CPU_SET(c,&allowed); scores[c]=c<4?1800:c<7?2400:3200; }
+    assert(AlfRoleMask("GpuComm",allowed,scores,pair) && CPU_COUNT(&pair)==4 && CPU_ISSET(7,&pair));
+    assert(AlfRoleMask("gow3:VkRecorder",allowed,scores,pair) && CPU_COUNT(&pair)==3 && !CPU_ISSET(7,&pair));
+    assert(AlfRoleMask("shadPS4:PipelineCacheIO",allowed,scores,pair) && CPU_COUNT(&pair)==4 && CPU_ISSET(0,&pair));
+    assert(!AlfRoleMask("gow3:Copy0",allowed,scores,pair));
+    scores.fill(2000); assert(!AlfRoleMask("GpuComm",allowed,scores,pair));
     assert(!Get().enabled);""")
     renderer = core / "renderer_vulkan/vk_rasterizer.cpp"
     replace(renderer,
@@ -274,7 +347,7 @@ elif mode == "launcher":
     replace(home,
         '        HomeSection(stringResource(R.string.home_section_video)) {',
         '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("ALF V4.7 • COMPLETE OPTIMIZATION") {
+            HomeSection("ALF V4.8 • COMPLETE OPTIMIZATION") {
                 val effects = listOf("patch_disable_ssao", "patch_disable_motion_blur",
                     "patch_disable_dof", "patch_disable_bloom", "disable_dynamic_shadows")
                 fun update(values: Map<String, String>) {
@@ -319,6 +392,7 @@ elif mode == "launcher":
                     "alf_target_cache" to "Render target cache (128 entries)",
                     "alf_sampler_cache" to "Sampler cache (128 entries)",
                     "alf_combat_cpu" to "Adaptive combat CPU boost (experimental)",
+                    "alf_role_split" to "CPU thread split (use all 8 cores, experimental)",
                     "alf_combat_fx" to "Mute weapon smoke / steam textures (experimental)",
                     "alf_ambient_fx" to "Mute decorative brazier steam / sparks (experimental)"
                 )
@@ -378,7 +452,7 @@ elif mode == "launcher":
                         "render_resolution" to "424p", "fps_limit" to "30", "engine_fps" to "60",
                         "perf_diagnostics" to "1"))
                 }
-                HomeAction("V4.7 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
+                HomeAction("V4.8 stability preset • 424p / 60 FPS • async OFF", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(effects.associateWith { "1" } + mapOf(
                         "alf_very_low_texture" to "2", "patch_disable_soft_particles" to "1",
@@ -424,6 +498,7 @@ elif mode == "launcher":
                 if ("1".equals(setting("alf_target_cache"))) env.put("GOW3_ALF_TARGET_CACHE","1");
                 if ("1".equals(setting("alf_sampler_cache"))) env.put("GOW3_ALF_SAMPLER_CACHE","1");
                 if ("1".equals(setting("alf_combat_cpu"))) env.put("GOW3_ALF_COMBAT_CPU","1");
+                if ("1".equals(setting("alf_role_split"))) env.put("GOW3_ALF_ROLE_SPLIT","1");
                 if ("1".equals(setting("alf_combat_fx"))) env.put("GOW3_ALF_COMBAT_FX","1");
                 if ("1".equals(setting("alf_ambient_fx"))) env.put("GOW3_ALF_AMBIENT_FX","1");
                 if ("1".equals(setting("alf_wad_trace"))) env.put("GOW3_ALF_WAD_TRACE","1");
