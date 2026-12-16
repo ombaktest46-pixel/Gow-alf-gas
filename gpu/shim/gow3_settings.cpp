@@ -166,6 +166,7 @@ Values& Get() {
 
 void Load() {
     auto& v = Get();
+    if (std::getenv("GOW3_ANDROID_PORT")) v.async_shaders = false;
     if (FILE* file = std::fopen(Path(), "r")) {
         char line[256];
         while (std::fgets(line, sizeof(line), file)) {

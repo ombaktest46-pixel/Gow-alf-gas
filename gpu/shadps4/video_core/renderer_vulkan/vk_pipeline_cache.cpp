@@ -332,6 +332,7 @@ struct PipelineCache::DriverCacheState {
     std::jthread worker;
     std::vector<vk::PipelineCache> caches;
     std::vector<u64> saved_hashes;
+    bool workers_active = false; // guarded by mutex
     std::filesystem::path File(size_t index) const {
         return directory / (std::to_string(index) + ".bin");
     }
@@ -340,15 +341,20 @@ struct PipelineCache::DriverCacheState {
     }
     ~DriverCacheState() { Stop(); }
     void Save(vk::Device device) {
-        std::scoped_lock lock{mutex};
+        // Single checkpoint writer, joined before the final save. Only Vulkan
+        // access needs exclusion with cache merges. Reuse scratch across slots.
+        std::vector<u8> bytes;
         const auto& api = VULKAN_HPP_DEFAULT_DISPATCHER;
         for (size_t index = 0; index < caches.size(); ++index) {
+            std::unique_lock lock{mutex};
+            if (index && !workers_active) break;
             size_t size = 0;
             auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
             if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
-            std::vector<u8> bytes(size);
+            bytes.resize(size);
             result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
-            if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
+            lock.unlock();
+            if (result != VK_SUCCESS || size < 32 || size > bytes.size()) continue;
             bytes.resize(size);
             const u64 hash = DriverCacheFile::Checksum(bytes);
             if (saved_hashes[index] == hash) continue;
@@ -755,6 +761,7 @@ void PipelineCache::FinishCompilations() {
         compiler->Stop();
         PublishShaders(true);
         PublishGraphics(true);
+        if (!worker_caches_seeded) return;
         std::vector<vk::PipelineCache> sources;
         for (const auto& cache : worker_pipeline_caches) {
             sources.push_back(*cache);
@@ -782,6 +789,7 @@ void PipelineCache::SeedWorkerCaches() {
         const auto result = instance.GetDevice().mergePipelineCaches(*cache, *pipeline_cache);
         ASSERT_MSG(result == vk::Result::eSuccess, "Failed to seed compiler pipeline cache");
     }
+    if (driver_cache) driver_cache->workers_active = true;
     worker_caches_seeded = true;
 }
 
@@ -838,7 +846,6 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
                                                            const PreparedDraw* prepared) {
-    SeedWorkerCaches();
     PublishShaders();
     PublishGraphics();
     PumpWarmUp();
@@ -863,6 +870,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         }
         if (!pending_graphics.contains(sel.graphics_key) && compiler->HasCapacity()) {
             PhaseTimer capture{g_gow3_snapshot_ns};
+            SeedWorkerCaches();
             auto build = std::make_shared<AsyncGraphicsCompilation>();
             build->selection = sel;
             build->selection.regs = nullptr;

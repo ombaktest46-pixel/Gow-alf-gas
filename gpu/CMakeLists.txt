@@ -264,6 +264,20 @@ if(ANDROID)
     target_compile_definitions(gow3gpu PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     target_include_directories(gow3gpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tools/android/present)
     target_link_libraries(gow3gpu PRIVATE nativewindow dl)
+    option(ALF_RUST_STATS "Build the optional ARM64 Rust frame stats reducer" OFF)
+    if(ALF_RUST_STATS)
+        find_program(ALF_RUSTC rustc REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        set(alf_source "${CMAKE_CURRENT_SOURCE_DIR}/../tools/android/rust-perf/src/lib.rs")
+        set(alf_object "${CMAKE_CURRENT_BINARY_DIR}/alf_stats.o")
+        add_custom_command(OUTPUT "${alf_object}"
+            COMMAND "${ALF_RUSTC}" --edition 2021 --target aarch64-linux-android
+                --crate-type lib --emit=obj -C panic=abort -C relocation-model=pic
+                -C opt-level=3 "${alf_source}" -o "${alf_object}"
+            DEPENDS "${alf_source}" VERBATIM)
+        set_source_files_properties("${alf_object}" PROPERTIES EXTERNAL_OBJECT TRUE)
+        target_sources(gow3gpu PRIVATE "${alf_object}")
+        target_compile_definitions(gow3gpu PRIVATE ALF_RUST_STATS=1)
+    endif()
     # Runtime exports are resolved by gow3-probe; verify_bionic.py checks them before packaging.
     target_link_options(gow3gpu PRIVATE -Wl,-z,undefs
         -Wl,--exclude-libs,libavcodec.a:libavformat.a:libavutil.a:libswscale.a:libswresample.a)

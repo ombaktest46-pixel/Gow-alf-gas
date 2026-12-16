@@ -43,6 +43,6 @@ class AlfV9(unittest.TestCase):
         self.assertIn('sampler_lod_bias += alf_bias',gpu)
     def test_defaults(self):
         ini=(ROOT/'tools/android/config/gow3-default.ini').read_text()
-        for line in ('render_resolution=540p','fps_limit=60','engine_fps=60','alf_pin_cores=0','alf_scene_mip=2'):
+        for line in ('render_resolution=540p','fps_limit=60','engine_fps=60','alf_pin_cores=0','alf_scene_mip=2','async_shaders=0'):
             self.assertIn(line,ini.splitlines())
 if __name__ == '__main__': unittest.main()

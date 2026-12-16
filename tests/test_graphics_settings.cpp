@@ -28,6 +28,7 @@ static void Env(const char* key, const char* value) {
 
 int main() {
     assert(G::ParseDisplayMode("borderless") == G::Borderless && G::ParseDisplayMode("bogus") == G::Windowed);
+    assert(G::PresentLimit(G::ParseFpsLimit(45), 60) == 45);
     assert(G::ParseFpsLimit(240) == 240 && G::ParseFpsLimit(75) == 0);
     assert(G::ParseResolution("1440p") == 8 && G::ParseResolution("8K") == 7);
     assert(G::ParseResolution("900p") == 6);

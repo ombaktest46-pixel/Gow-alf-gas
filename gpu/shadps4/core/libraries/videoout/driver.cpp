@@ -17,6 +17,7 @@
 #include "common/assert.h"
 #include "gow3_toggles.h"
 #include "gow3_graphics.h"
+#include "alf_pacing.h"
 #include "gow3_settings.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
@@ -518,21 +519,16 @@ void VideoOutDriver::Flip(const Request& req) {
             Vulkan::WaitDiagnostics::Report();
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
             if (intervals.size() > 2) {
-                std::vector<double> sorted = intervals;
-                std::sort(sorted.begin(), sorted.end());
-                const double median = sorted[sorted.size() / 2];
-                double sum = 0, sq = 0;
-                u32 spikes = 0;
-                for (const double ms : intervals) {
-                    sum += ms;
-                    sq += ms * ms;
-                    spikes += ms > 1.5 * median;
-                }
-                const double mean = sum / intervals.size();
-                std::printf("Frame pacing: median %.2f ms, stddev %.2f ms, p99 %.2f ms, "
+                // No consumer needs chronological order after this point.
+                std::sort(intervals.begin(), intervals.end());
+                const auto count = intervals.size();
+                const double median = intervals[count / 2];
+                const auto stats = AlfPacing::Measure(intervals.data(), count, 1.5 * median);
+                const double mean = stats.sum / count;
+                std::printf("Frame pacing: median %.2f ms, stddev %.2f ms, p95 %.2f ms, p99 %.2f ms, "
                             "%u frames over 1.5x median\n",
-                            median, std::sqrt(std::max(0.0, sq / intervals.size() - mean * mean)),
-                            sorted[std::min(sorted.size() - 1, sorted.size() * 99 / 100)], spikes);
+                            median, std::sqrt(std::max(0.0, stats.squares / count - mean * mean)),
+                            intervals[count * 95 / 100], intervals[count * 99 / 100], u32(stats.spikes));
             }
             intervals.clear();
             window_start = now;

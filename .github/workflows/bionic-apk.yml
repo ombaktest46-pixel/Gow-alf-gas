@@ -2,7 +2,7 @@ name: Daedalus Fork Bionic APK
 
 on:
   push:
-    branches: [android, experimental-bionic]
+    branches: [android, experimental-bionic, experimental/s870-hybrid]
   workflow_dispatch:
 
 permissions:
@@ -14,10 +14,11 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/experimental-bionic'
+    if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/experimental-bionic' || github.ref == 'refs/heads/experimental/s870-hybrid'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
+      ALF_RUST_STATS: ${{ github.ref == 'refs/heads/experimental/s870-hybrid' && 'ON' || 'OFF' }}
       GOW3_JOBS: '2'
       GOW3_BUILD_TOOLS: '36.0.0'
     steps:
@@ -37,6 +38,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
         with:
           targets: aarch64-linux-android
+      - name: Verify ARM64 telemetry ABI and queue
+        if: env.ALF_RUST_STATS == 'ON'
+        run: |
+          bash tools/android/rust-perf/check.sh
+          c++ -O2 -std=c++20 -pthread -Igpu/shadps4 tests/test_async_compiler.cpp -o /tmp/async
+          /tmp/async
+          python -m unittest tests.test_alf_v9 tests.test_launcher_settings_contract.FpsLimitOptionDomain
       - name: Source and native preparation tests
         run: |
           python -m pip install unicorn==2.1.4

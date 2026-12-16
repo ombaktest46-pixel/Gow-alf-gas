@@ -109,7 +109,7 @@ internal fun AlfLinuxDriverCard(values: Map<String, String>, save: (String, Stri
         }
         Row {
             Text("Async shader compilation", color = LauncherColors.textPrimary, modifier = Modifier.weight(1f))
-            Switch(checked = values["async_shaders"] != "0", onCheckedChange = { save("async_shaders", if (it) "1" else "0") })
+            Switch(checked = values["async_shaders"] == "1", onCheckedChange = { save("async_shaders", if (it) "1" else "0") })
         }
         Row {
             Text("Persistent driver shader cache", color = LauncherColors.textPrimary, modifier = Modifier.weight(1f))

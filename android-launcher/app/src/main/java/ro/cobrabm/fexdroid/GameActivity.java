@@ -253,7 +253,7 @@ public final class GameActivity extends Activity {
         // show_fps / fps_limit。原来的 CPU 核心（thor_cpus）、特效（effect_*）、模型细节
         // （model_lod）在本仓库启动链路没有消费方，已在 SettingsDialog.show() 里注释掉。
         // fps_limit 的摘要取值域与 SettingsDialog.FPS_VALUES 和运行时 FPS_LIMITS
-        // （30/60/120/240/0）对齐。
+        // （30/45/60/120/240/0）对齐。
         graphicsItem=menuItem("ic_tune","Graphics settings","",() -> {
             closeDrawer();
             new SettingsDialog(this,new File(BASE,"gow3.ini"),this::restartGame).show();
@@ -373,10 +373,10 @@ public final class GameActivity extends Activity {
          */
         String upscaler="off".equals(setting("upscaler")) ? "No upscaling" : "FSR 3.1";
         String limit=setting("fps_limit");
-        // 取值域与 SettingsDialog.FPS_VALUES 一致：只有 30/60/120/240 会按原值显示，0 是"不限制"，
-        // 其余（键缺失、旧版遗留的 40/45）运行时 ParseFpsLimit 都当 0，所以回退显示 30。
+        // 取值域与 SettingsDialog.FPS_VALUES 一致：只有 30/45/60/120/240 会按原值显示，0 是"不限制"，
+        // 其余（键缺失、旧版遗留的 40）运行时 ParseFpsLimit 都当 0，所以回退显示 30。
         setDetail(graphicsItem,upscaler+" · "+("0".equals(limit) ? "no FPS limit"
-            : (limit==null || !limit.matches("30|60|120|240") ? "30" : limit)+" FPS limit"));
+            : (limit==null || !limit.matches("30|45|60|120|240") ? "30" : limit)+" FPS limit"));
         setDetail(controllerItem,controllerEnabled() ? "On" : "Off");
         setDetail(swapFaceItem,getSharedPreferences("gow3",MODE_PRIVATE).getBoolean("swap_square_triangle",false) ? "On" : "Off");
     }

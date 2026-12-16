@@ -11,14 +11,13 @@ import androidx.compose.ui.semantics.Role
 import com.gow3.android.ui.components.LauncherColors
 
 private val stableProfile = mapOf(
-    "render_resolution" to "480p",
-    "fps_limit" to "30",
+    "render_resolution" to "540p",
     "engine_fps" to "60",
     "frames_queued" to "2",
     "alf_cpu_mode" to "auto",
     "alf_pin_cores" to "0",
-    "alf_scene_mip" to "1",
-    "async_shaders" to "1"
+    "alf_scene_mip" to "2",
+    "async_shaders" to "0"
 )
 private val linuxProfile = stableProfile + mapOf(
     "alf_shader_workers" to "2",
@@ -32,11 +31,10 @@ internal fun AlfPerformanceCard(
     save: (Map<String, String>) -> Unit
 ) {
     val profile = if (isBionic) stableProfile else linuxProfile
-    val active = profile.all { (key, value) -> values[key] == value }
     val mode = values["alf_cpu_mode"] ?: "auto"
     val mask = (values["alf_cpu_mask"]?.toIntOrNull(16) ?: 255).coerceIn(1, 255)
     val pinned = values["alf_pin_cores"] == "1"
-    val texture = values["alf_scene_mip"] ?: "0"
+    val texture = values["alf_scene_mip"] ?: "2"
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -44,14 +42,19 @@ internal fun AlfPerformanceCard(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Snapdragon 870  ·  Adreno 650", color = LauncherColors.gold)
-                Text("480p  ·  30 FPS target", style = MaterialTheme.typography.titleLarge,
+                Text("540p  ·  Very Low textures", style = MaterialTheme.typography.titleLarge,
                     color = LauncherColors.textPrimary)
-                Text("60 Hz engine, 2 frames in flight, automatic CPU scheduling, low scene textures and async shaders.",
+                Text("60 Hz engine, 2 frames in flight, automatic CPU scheduling, async shaders off. Applies on next launch.",
                     color = LauncherColors.textMuted)
                 if (!isBionic) Text("2 shader workers and persistent driver cache.",
                     color = LauncherColors.textMuted)
-                Button(onClick = { save(profile) }, enabled = !active, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (active) "Profile selected" else "Apply on next launch")
+                for (fps in listOf("30", "45", "60")) {
+                    val preset = profile + ("fps_limit" to fps)
+                    val active = preset.all { (key, value) -> values[key] == value }
+                    Button(onClick = { save(preset) }, enabled = !active,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(if (active) "$fps FPS selected" else "Apply $fps FPS")
+                    }
                 }
             }
         }
@@ -93,6 +96,7 @@ internal fun AlfPerformanceCard(
         Spacer(Modifier.height(12.dp))
         Text("SCENE TEXTURE QUALITY", color = LauncherColors.gold)
         for ((key, label) in listOf("0" to "Original", "1" to "Low", "2" to "Very Low", "3" to "Extreme Low (experimental)")) {
+            if (isBionic && key == "3") continue
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                 selected = texture == key, role = Role.RadioButton,
                 onClick = { save(mapOf("alf_scene_mip" to key)) }
