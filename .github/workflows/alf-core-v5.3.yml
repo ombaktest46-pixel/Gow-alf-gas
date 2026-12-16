@@ -31,6 +31,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865'
@@ -48,6 +51,66 @@ jobs:
           environment-file: native-source/ci/environment.yml
           cache-environment: true
           init-shell: bash
+      - name: Check official Maven Central endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^kotlin = "\([^"]*\)".*/\1/p' upstream/android-launcher/gradle/libs.versions.toml)
+          test -n "$version"
+          artifact="org/jetbrains/kotlin/compose-compiler-gradle-plugin/$version/compose-compiler-gradle-plugin-$version.pom"
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+            if curl --fail --silent --show-error --location --retry 2 --retry-all-errors --connect-timeout 10 --max-time 30 "$base/$artifact" -o /tmp/alf-compose-plugin.pom; then
+              echo "ALF_MAVEN_PRIMARY=$base" >> "$GITHUB_ENV"
+              echo "Compose plugin $version POM reachable via $base"
+              exit 0
+            fi
+          done
+          echo "::warning::Neither Maven Central endpoint responded; Gradle may still use cached dependencies."
+      - name: Prepare diagnostic launcher
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("upstream/android-launcher/settings.gradle.kts")
+          s = p.read_text()
+          s = s.replace('plugins {\n    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"\n}\n', '')
+          anchor = "pluginManagement {\n"
+          if s.count(anchor) != 1:
+              raise RuntimeError("Unexpected pluginManagement configuration")
+          s = s.replace(anchor, anchor + '''    resolutionStrategy {
+                  eachPlugin {
+                      if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") {
+                          useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${requested.version}")
+                      }
+                  }
+              }
+          ''')
+          # Maven Central has two official HTTPS endpoints. Keep both available
+          # for plugin and library resolution, with the reachable one first.
+          import os
+          primary = os.environ.get("ALF_MAVEN_PRIMARY", "https://repo.maven.apache.org/maven2")
+          alternate = "https://repo1.maven.org/maven2" if primary.endswith("repo.maven.apache.org/maven2") else "https://repo.maven.apache.org/maven2"
+          if primary not in ("https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2"):
+              raise RuntimeError("Unexpected Maven Central endpoint")
+          if s.count("        mavenCentral()") != 2:
+              raise RuntimeError("Unexpected Maven repository configuration")
+          s = s.replace("        mavenCentral()", f'        maven {{ url = uri("{primary}") }}\n        maven {{ url = uri("{alternate}") }}')
+          p.write_text(s)
+          p = Path("upstream/android-launcher/app/build.gradle.kts")
+          s = p.read_text()
+          s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port Alf - Stability ${{ matrix.renderer }}"')
+          p.write_text(s)
+          PY
+      - name: Resolve Gradle plugins before native build
+        run: |
+          cd upstream
+          for attempt in 1 2 3; do
+            if bash android-launcher/gradlew -p android-launcher help -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
       - name: Build opt-in V4 Snapdragon renderer
         if: matrix.renderer == 'v4'
         shell: bash -el {0}
@@ -89,31 +152,6 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_ub2_aot_local.py'
           python3 -m unittest discover -s tests -p 'test_ub2_aot_launcher_gate.py'
           python3 -m unittest discover -s tests -p 'test_ub2_native_only.py'
-      - name: Prepare diagnostic launcher
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("upstream/android-launcher/settings.gradle.kts")
-          s = p.read_text()
-          s = s.replace('plugins {\n    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"\n}\n', '')
-          anchor = "pluginManagement {\n"
-          if s.count(anchor) != 1:
-              raise RuntimeError("Unexpected pluginManagement configuration")
-          s = s.replace(anchor, anchor + '''    resolutionStrategy {
-                  eachPlugin {
-                      if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") {
-                          useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${requested.version}")
-                      }
-                  }
-              }
-          ''')
-          p.write_text(s)
-          p = Path("upstream/android-launcher/app/build.gradle.kts")
-          s = p.read_text()
-          s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port Alf - Stability ${{ matrix.renderer }}"')
-          p.write_text(s)
-          PY
       - name: Apply Alf performance core selector
         run: python3 tools/android/aot-baseline/apply_cpu_overlay.py upstream
       - name: Apply stability and performance controls
@@ -129,11 +167,11 @@ jobs:
         run: |
           cd upstream
           for attempt in 1 2 3; do
-            if bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --refresh-dependencies --stacktrace; then
+            if bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
               exit 0
             fi
             if [ "$attempt" = 3 ]; then exit 1; fi
-            sleep 15
+            sleep $((attempt * 20))
           done
       - uses: actions/cache@v4
         with:
