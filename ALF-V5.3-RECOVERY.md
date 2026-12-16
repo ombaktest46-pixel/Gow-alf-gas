@@ -1,0 +1,3 @@
+# Alf V5.3 Performance Recovery
+
+Based on V5.2, not main. The V4.1 trace used an imported Turnip and stale=1; the V5.2 log used bundled adreno7xx and stale=0. These are different test conditions, not proof of a renderer regression. The recovery preset is explicit, with strict mode retained. It leaves resolution/FPS, WAD mods, driver and AOT cache untouched. Choose the same imported driver in the GPU card for A/B testing. Previous-frame readback can change game visuals or behavior: use strict mode if it does. Native changes skip unnecessary completed/unsubmitted timeline checks and checkpoint the driver cache first at 10 seconds, then every 30 seconds, with existing driver identity checks intact. No FPS claim before device testing.
