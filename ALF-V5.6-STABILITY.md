@@ -1,0 +1,7 @@
+# ALF V5.6 — memory and CPU/GPU stability
+
+Base: V5.5 8a717b2ee0cd4707eed92c88d36fb31e9dcb8aed. Device log 20261216-123523: driver cache loaded 5,035,877 bytes; saved 8,715,333 bytes later. GC report reached 1,675 MiB against critical 1,430 MiB with 595 evictions and 62 writebacks in an interval. Device lost at tick 7682 with queue limit 4 (result -4). This does not establish the root cause.
+
+Native: query Vulkan memory usage and current budget together from the same heap snapshot (one call instead of two where dynamic budgets were enabled), retaining original thresholds, forced-budget override, and headroom. Opt-in GC wait filter skips an already ineligible candidate before resolving its pending readbacks only below critical pressure; actual eviction still follows the original resolve/recheck/writeback path, and critical memory handling is unchanged. A separate ALF_V56_GC counter records skipped candidates, not measured time saved. No changed memory caps or unsafe deferred writebacks. May defer reclamation of a rejected candidate; disable the filter if pressure or stability worsens.
+
+A/B: first restore 8 submissions with all previous settings unchanged and cache intact. Then separately test GC wait filter ON versus OFF; optionally test Fast Readback OFF separately. Existing CPU batching remains opt-in; no forced async, device recovery, thermal or MSAA override. Preserve AOT, WAD and driver identity. Native compilation and on-device improvement are not verified at authoring time.
