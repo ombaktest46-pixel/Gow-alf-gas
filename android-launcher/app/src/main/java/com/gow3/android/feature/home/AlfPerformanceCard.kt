@@ -5,50 +5,79 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.gow3.android.data.Gow3Ini
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import com.gow3.android.ui.components.LauncherColors
-import java.io.File
+
+private val stableProfile = mapOf(
+    "render_resolution" to "480p",
+    "fps_limit" to "30",
+    "engine_fps" to "60",
+    "frames_queued" to "2",
+    "alf_cpu_mode" to "auto",
+    "alf_pin_cores" to "0",
+    "alf_scene_mip" to "1",
+    "async_shaders" to "1"
+)
+private val linuxProfile = stableProfile + mapOf(
+    "alf_shader_workers" to "2",
+    "alf_driver_cache" to "1"
+)
 
 @Composable
-internal fun AlfPerformanceCard() {
-    val context = LocalContext.current
-    val config = remember(context) { File(context.filesDir, "gow3port/gow3.ini") }
-    var values by remember(config) {
-        mutableStateOf(Gow3Ini.read(File(config.parentFile, "gow3.default.ini")) + Gow3Ini.read(config))
-    }
-    var failed by remember { mutableStateOf(false) }
-    fun save(updates: Map<String, String>) {
-        failed = !Gow3Ini.write(config, updates)
-        if (!failed) values = values + updates
-    }
+internal fun AlfPerformanceCard(
+    values: Map<String, String>,
+    isBionic: Boolean,
+    save: (Map<String, String>) -> Unit
+) {
+    val profile = if (isBionic) stableProfile else linuxProfile
+    val active = profile.all { (key, value) -> values[key] == value }
     val mode = values["alf_cpu_mode"] ?: "auto"
     val mask = (values["alf_cpu_mask"]?.toIntOrNull(16) ?: 255).coerceIn(1, 255)
     val pinned = values["alf_pin_cores"] == "1"
     val texture = values["alf_scene_mip"] ?: "0"
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Text("ALF V9 • CPU CORE SELECTOR", color = LauncherColors.gold)
-        Text("Changes apply on next launch. Auto uses Android scheduling.", color = LauncherColors.textMuted)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pin Threads to Cores", Modifier.weight(1f), color = LauncherColors.textPrimary)
-            Switch(checked = pinned, onCheckedChange = {
-                save(mapOf("alf_pin_cores" to if (it) "1" else "0",
-                    "alf_cpu_mode" to if (it && mode == "auto") "custom" else mode))
-            })
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            for ((key, label) in listOf("auto" to "Auto", "all" to "All", "big" to "Big", "custom" to "Custom")) {
-                TextButton(onClick = {
-                    save(mapOf("alf_cpu_mode" to key, "alf_pin_cores" to if (key == "auto") "0" else "1"))
-                }) { Text(if (mode == key) "✓ " + label else label) }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = LauncherColors.surface)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Snapdragon 870  ·  Adreno 650", color = LauncherColors.gold)
+                Text("480p  ·  30 FPS target", style = MaterialTheme.typography.titleLarge,
+                    color = LauncherColors.textPrimary)
+                Text("60 Hz engine, 2 frames in flight, automatic CPU scheduling, low scene textures and async shaders.",
+                    color = LauncherColors.textMuted)
+                if (!isBionic) Text("2 shader workers and persistent driver cache.",
+                    color = LauncherColors.textMuted)
+                Button(onClick = { save(profile) }, enabled = !active, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (active) "Profile selected" else "Apply on next launch")
+                }
             }
         }
-        for (group in 0..1) {
+        Spacer(Modifier.height(16.dp))
+        Text("CPU scheduling", color = LauncherColors.gold)
+        val modes = listOf("auto" to "Auto", "all" to "All", "big" to "Big", "custom" to "Custom")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 420.dp) 4 else 2
+            Column {
+                for (group in modes.chunked(columns)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((key, label) in group) {
+                            val selected = if (pinned) mode == key else key == "auto"
+                            TextButton(modifier = Modifier.weight(1f), onClick = {
+                                save(mapOf("alf_cpu_mode" to key, "alf_pin_cores" to if (key == "auto") "0" else "1"))
+                            }) { Text(if (selected) "✓ " + label else label) }
+                        }
+                    }
+                }
+            }
+        }
+        if (pinned && mode == "custom") for (group in 0..1) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 for (core in group * 4 until group * 4 + 4) {
                     val bit = 1 shl core
-                    val checked = when (mode) { "all" -> true; "big" -> core >= 4; else -> mask and bit != 0 }
+                    val checked = mask and bit != 0
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Core " + core, color = LauncherColors.textPrimary)
                         Checkbox(checked = checked, enabled = pinned && mode == "custom",
@@ -64,12 +93,15 @@ internal fun AlfPerformanceCard() {
         Spacer(Modifier.height(12.dp))
         Text("SCENE TEXTURE QUALITY", color = LauncherColors.gold)
         for ((key, label) in listOf("0" to "Original", "1" to "Low", "2" to "Very Low", "3" to "Extreme Low (experimental)")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = texture == key, onClick = { save(mapOf("alf_scene_mip" to key)) })
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                selected = texture == key, role = Role.RadioButton,
+                onClick = { save(mapOf("alf_scene_mip" to key)) }
+            ), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = texture == key, onClick = null)
+                Spacer(Modifier.width(12.dp))
                 Text(label, color = LauncherColors.textPrimary)
             }
         }
         Text("Scene-only mip bias; UI and depth passes excluded. Does not reduce allocated texture memory.", color = LauncherColors.textMuted)
-        if (failed) Text("Could not save settings.", color = LauncherColors.gold)
     }
 }

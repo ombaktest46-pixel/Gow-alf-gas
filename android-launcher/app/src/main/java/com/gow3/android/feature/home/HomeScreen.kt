@@ -73,13 +73,15 @@ internal fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun save(key: String, value: String) {
-        if (Gow3Ini.write(gow3IniFile(context), mapOf(key to value))) {
-            iniValues = iniValues + (key to value)
+    fun applySettings(updates: Map<String, String>) {
+        if (Gow3Ini.write(gow3IniFile(context), updates)) {
+            iniValues = iniValues + updates
         } else {
             Toast.makeText(context, context.getString(R.string.settings_save_failed), Toast.LENGTH_SHORT).show()
         }
     }
+
+    fun save(key: String, value: String) = applySettings(mapOf(key to value))
 
     ScreenColumn(horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(36.dp))
@@ -90,8 +92,8 @@ internal fun HomeScreen(
         LaunchButton(onStartGame)
         Spacer(Modifier.height(20.dp))
         LaunchParameters(gameDir, updateDir, iniValues, ::save, onChooseGameFolder, onChooseUpdateFolder)
-        AlfPerformanceCard()
-        if (isBionic) GpuDriverCard() else AlfLinuxDriverCard()
+        AlfPerformanceCard(iniValues, isBionic, ::applySettings)
+        if (isBionic) GpuDriverCard() else AlfLinuxDriverCard(iniValues, ::save)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PkgAction(stringResource(R.string.pkg_install), onInstallBasePkg, !pkgInstallBusy, Modifier.weight(1f))
