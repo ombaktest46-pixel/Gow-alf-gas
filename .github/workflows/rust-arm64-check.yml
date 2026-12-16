@@ -1,0 +1,15 @@
+name: Experimental Rust ARM64
+on:
+  pull_request:
+    paths:
+      - 'tools/android/rust-perf/**'
+      - '.github/workflows/rust-arm64-check.yml'
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-linux-android
+      - run: cargo test --manifest-path tools/android/rust-perf/Cargo.toml
+      - run: cargo build --release --target aarch64-linux-android --manifest-path tools/android/rust-perf/Cargo.toml
