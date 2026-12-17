@@ -1,0 +1,252 @@
+name: ALF V5.9 Hybrid Native Engine
+on:
+  push:
+    branches: [alf-core-v5.9]
+  workflow_dispatch:
+    inputs:
+      cpp_only:
+        description: Use C++ fallback
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: alf-core-v5.9
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [v4]
+    name: Stability (${{ matrix.renderer }})
+    env:
+      GOW3_JOBS: "3"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: erickmendes22/gow3_android_daedalus_fork
+          ref: ab63209f53442e7e7f025fd09d06198e0c46e102
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0 ndk;29.0.14206865'
+      - uses: actions/checkout@v4
+        if: matrix.renderer == 'v4'
+        with:
+          repository: erickmendes22/gow3_android_daedalus_fork
+          ref: a87b1894d4ddb8c424aa160bc679dd196f6313ea
+          path: native-source
+          submodules: recursive
+          persist-credentials: false
+      - uses: mamba-org/setup-micromamba@v2
+        if: matrix.renderer == 'v4'
+        with:
+          environment-file: native-source/ci/environment.yml
+          cache-environment: true
+          init-shell: bash
+      - name: Check official Maven Central endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^kotlin = "\([^"]*\)".*/\1/p' upstream/android-launcher/gradle/libs.versions.toml)
+          test -n "$version"
+          artifact="org/jetbrains/kotlin/compose-compiler-gradle-plugin/$version/compose-compiler-gradle-plugin-$version.pom"
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+            if curl --fail --silent --show-error --location --retry 2 --retry-all-errors --connect-timeout 10 --max-time 30 "$base/$artifact" -o /tmp/alf-compose-plugin.pom; then
+              echo "ALF_MAVEN_PRIMARY=$base" >> "$GITHUB_ENV"
+              echo "Compose plugin $version POM reachable via $base"
+              exit 0
+            fi
+          done
+          echo "::warning::Neither Maven Central endpoint responded; Gradle may still use cached dependencies."
+      - name: Prepare diagnostic launcher
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("upstream/android-launcher/settings.gradle.kts")
+          s = p.read_text()
+          s = s.replace('plugins {\n    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"\n}\n', '')
+          anchor = "pluginManagement {\n"
+          if s.count(anchor) != 1:
+              raise RuntimeError("Unexpected pluginManagement configuration")
+          s = s.replace(anchor, anchor + '''    resolutionStrategy {
+                  eachPlugin {
+                      if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") {
+                          useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:${requested.version}")
+                      }
+                  }
+              }
+          ''')
+          # Maven Central has two official HTTPS endpoints. Keep both available
+          # for plugin and library resolution, with the reachable one first.
+          import os
+          primary = os.environ.get("ALF_MAVEN_PRIMARY", "https://repo.maven.apache.org/maven2")
+          alternate = "https://repo1.maven.org/maven2" if primary.endswith("repo.maven.apache.org/maven2") else "https://repo.maven.apache.org/maven2"
+          if primary not in ("https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2"):
+              raise RuntimeError("Unexpected Maven Central endpoint")
+          if s.count("        mavenCentral()") != 2:
+              raise RuntimeError("Unexpected Maven repository configuration")
+          s = s.replace("        mavenCentral()", f'        maven {{ url = uri("{primary}") }}\n        maven {{ url = uri("{alternate}") }}')
+          p.write_text(s)
+          p = Path("upstream/android-launcher/app/build.gradle.kts")
+          s = p.read_text()
+          s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF V5.9"')
+          p.write_text(s)
+          PY
+      - name: Resolve Gradle plugins before native build
+        run: |
+          cd upstream
+          for attempt in 1 2 3; do
+            if bash android-launcher/gradlew -p android-launcher help -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
+      - name: Test wait aggregation and cross-compile Rust
+        if: inputs.cpp_only != true
+        working-directory: tools/android/hybrid
+        run: |
+          rustup target add aarch64-linux-android
+          cargo build --release
+          g++ -O3 -std=c++20 bench.cpp target/release/libalf_wait.a -o /tmp/wait-test
+          /tmp/wait-test
+          cargo build --release --target aarch64-linux-android
+          echo "ALF_WAIT_LIB=$PWD/target/aarch64-linux-android/release/libalf_wait.a" >> "$GITHUB_ENV"
+      - name: Build opt-in V4 Snapdragon renderer
+        if: matrix.renderer == 'v4'
+        shell: bash -el {0}
+        run: |
+          set -eo pipefail
+          python3 -m py_compile tools/android/aot-baseline/apply_v57_overlay.py
+          python3 tools/android/aot-baseline/apply_v57_overlay.py native native-source
+          python3 tools/android/hybrid/apply.py native native-source
+          python3 tools/android/hybrid/v59.py native native-source
+          cd native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shim tests/test_ub2_cpu_policy.cpp -o /tmp/alf-cpu-policy
+          env -u BB_AOT /tmp/alf-cpu-policy
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_dense_cpu_policy.cpp -o /tmp/alf-dense-policy
+          /tmp/alf-dense-policy
+          GOW3_ALF_DENSE_CACHE=1 /tmp/alf-dense-policy
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_readback_queue.cpp -o /tmp/alf-readback-queue
+          /tmp/alf-readback-queue
+          for opt in 1 2; do
+            g++ -std=c++20 -O$opt -I gpu/shadps4 ../tools/android/hybrid/readback59.cpp -o /tmp/read59
+            /tmp/read59
+          done
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_resource_memo.cpp -o /tmp/alf-resource-memo
+          /tmp/alf-resource-memo
+          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I gpu/shadps4 tests/test_warmup_inbox.cpp -o /tmp/alf-warmup-inbox
+          /tmp/alf-warmup-inbox
+          export GOW3_NDK="$ANDROID_HOME/ndk/29.0.14206865"
+          export GOW3_BIONIC_HEADERS="$CONDA_PREFIX"
+          bash ci/setup-deps.sh "$CONDA_PREFIX"
+          bash tools/android/bionic/build_deps.sh
+          if [[ -n "${ALF_WAIT_LIB:-}" ]]; then
+            dest="$PWD/.local-deps/android/bionic-prefix/lib/libalf_wait.a"
+            install -m 644 "$ALF_WAIT_LIB" "$dest"
+            export ALF_WAIT_LIB="$dest"
+          fi
+          bash tools/android/bionic/build_gpu.sh
+          "$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so
+      - name: Test FX overlay and payload patch
+        run: |
+          python3 -m py_compile tools/android/aot-baseline/apply_v57_overlay.py
+          python3 tools/android/aot-baseline/test_alf_fx.py
+      - name: Download and verify original AOT release
+        run: |
+          curl -fL --retry 4 -o upstream.apk https://github.com/erickmendes22/gow3_android_daedalus_fork/releases/download/v3.0.0-daedalus-bionic/God-of-War-III-Daedalus-Fork-v3.0.0-bionic-arm64.apk
+          if [ "${{ matrix.renderer }}" = v4 ]; then
+            python3 tools/android/aot-baseline/stage.py stage upstream.apk upstream --fx tools/android/aot-baseline/alf_fx.py --trace tools/android/aot-baseline/alf_wad_trace.py --gpu native-source/out/bionic/lib/libgow3gpu.so --llvm-nm "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          else
+            python3 tools/android/aot-baseline/stage.py stage upstream.apk upstream
+          fi
+          python3 upstream/tools/android/bionic/validate_apk.py upstream.apk --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" --dual-release
+      - name: Test upstream AOT compile entry and cache gate
+        working-directory: upstream
+        run: |
+          python3 -m unittest discover -s tests -p 'test_ub2_aot_local.py'
+          python3 -m unittest discover -s tests -p 'test_ub2_aot_launcher_gate.py'
+          python3 -m unittest discover -s tests -p 'test_ub2_native_only.py'
+      - name: Apply Alf performance core selector
+        run: python3 tools/android/aot-baseline/apply_cpu_overlay.py upstream
+      - name: Apply stability and performance controls
+        run: |
+          if [ "${{ matrix.renderer }}" = v4 ]; then
+            python3 tools/android/aot-baseline/apply_v57_overlay.py launcher upstream
+          else
+            python3 tools/android/aot-baseline/apply_original_graphics_overlay.py launcher upstream
+          fi
+          python3 tools/android/aot-baseline/apply_stability_overlay.py upstream
+          python3 tools/android/aot-baseline/apply_hud_overlay.py upstream
+          python3 tools/android/hybrid/apply.py launcher upstream
+          python3 tools/android/hybrid/v59.py launcher upstream
+      - name: Assemble AOT-only launcher
+        run: |
+          cd upstream
+          for attempt in 1 2 3; do
+            if bash android-launcher/gradlew -p android-launcher :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
+              exit 0
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
+      - uses: actions/cache@v4
+        with:
+          path: .local-deps/android/alf-aot-test.keystore
+          key: alf-aot-test-signing-v1
+      - name: Sign and verify diagnostic APK
+        run: |
+          key=.local-deps/android/alf-aot-test.keystore
+          mkdir -p "$(dirname "$key")" out/aot
+          if [ ! -s "$key" ]; then
+            keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias alf-aot -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Alf AOT Test"
+          fi
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
+          apk=out/aot/GOW-Port-ALF-V5.9.apk
+          "$bt/apksigner" sign --ks "$key" --ks-key-alias alf-aot --ks-pass pass:android --key-pass pass:android --out "$apk" out/aot/aligned.apk
+          "$bt/apksigner" verify --verbose "$apk"
+          python3 upstream/tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
+          if [ "${{ matrix.renderer }}" = v4 ]; then
+            python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk" --fx tools/android/aot-baseline/alf_fx.py --trace tools/android/aot-baseline/alf_wad_trace.py --gpu native-source/out/bionic/lib/libgow3gpu.so --llvm-nm "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          else
+            python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
+          fi
+          (cd out/aot && sha256sum GOW-Port-ALF-V5.9.apk > GOW-Port-ALF-V5.9.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GOW-Port-ALF-V5.9
+          path: |
+            out/aot/GOW-Port-ALF-V5.9.apk
+            out/aot/GOW-Port-ALF-V5.9.apk.sha256
+      - name: Publish signed APK directly to GitHub Releases
+        if: success() && github.ref == 'refs/heads/alf-core-v5.9'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="alf-v5.9-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" \
+            out/aot/GOW-Port-ALF-V5.9.apk \
+            out/aot/GOW-Port-ALF-V5.9.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "GOW Port ALF V5.9 - build ${GITHUB_RUN_NUMBER}" \
+            --notes "Signed and verified APK. Download the APK directly; no extraction required. Synchronous atomic shader profile, incomplete blob checks and cached GPU timeline diagnostics. No MSAA override or geometry removal." \
+            --prerelease --latest=false
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-V5.9.apk" >> "$GITHUB_STEP_SUMMARY"
