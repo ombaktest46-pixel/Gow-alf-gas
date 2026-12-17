@@ -75,7 +75,7 @@ edit(cpu,'''    AlfApplyRole(role);
     static thread_local bool busy=true;
     if (last_wall && wall>last_wall && last_cpu && cpu>=last_cpu && !std::strcmp(role,"GpuComm") &&
         !std::getenv("GOW3_ALF_CPU_MASK") && std::getenv("GOW3_ALF_ADAPTIVE")) {
-        busy = alf70::saturated(unsigned(100*(cpu-last_cpu)/(wall-last_wall)),busy);
+        busy = alf80::pressure.consume(unsigned(100*(cpu-last_cpu)/(wall-last_wall)),busy);
     }
     AlfApplyRole(role,busy);''')
 
@@ -207,6 +207,8 @@ edit(serial,'    warm.effects.Append(warm.staging,limit*3/4);',
     warm.effects.Append(warm.staging,limit*3/4-warm.staging.size());''')
 edit(serial,'warm.reading || !warm.effects.Empty()', 'warm.reading || !warm.combat.Empty() || !warm.effects.Empty()')
 
+shutil.copyfile(here/'checkpoint.h',vk/'checkpoint.h')
+cache.write_text('#include "checkpoint.h"\n'+cache.read_text())
 # V8 applies to the renderer actually checked out by CI.
 edit(cache, r'''            size_t size = 0;
             auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
@@ -216,20 +218,10 @@ edit(cache, r'''            size_t size = 0;
             if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
             bytes.resize(size);
 ''', r'''            std::vector<u8> bytes;
-            bool complete = false;
-            for (unsigned attempt = 0; attempt < 3; ++attempt) {
-                size_t size = 0;
-                auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
-                if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) break;
-                bytes.resize(size);
-                result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
-                if (result == VK_INCOMPLETE) continue;
-                if (result != VK_SUCCESS || size > bytes.size() || size < 32) break;
-                bytes.resize(size);
-                complete = true;
-                break;
-            }
-            if (!complete) continue;
+            if (!alf80::snapshot(bytes, DriverCacheFile::MaxBytes,
+                    [&](size_t* size, void* data) {
+                        return api.vkGetPipelineCacheData(device, caches[index], size, data);
+                    }, VK_SUCCESS, VK_INCOMPLETE)) continue;
 ''')
 edit(cache, r'''    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
@@ -347,3 +339,22 @@ edit(graphics, r'''    std::ranges::transform(key.color_samples, color_samples.b
 
 ''')
 edit(graphics, r'''instance.IsMixedDepthSamplesSupported() ? &mixed_samples''', r'''mixed_supported ? &mixed_samples''')
+
+liverpool.write_text('#include "../renderer_vulkan/budget.h"\n'+liverpool.read_text())
+edit(liverpool,'        while (num_submits || num_commands) {',
+'''        while (num_submits || num_commands) {
+#ifdef __ANDROID__
+            alf80::pressure.observe(num_submits.load(std::memory_order_relaxed));
+#endif''')
+edit(cache, r'''            program->last_used = index;''', r'''            program->last_used = index;
+            ++alf70::shader_hits;''')
+edit(cache, r'''        module = it->module;''', r'''        module = it->module;
+        ++alf70::shader_hits;''')
+edit(cache, r'''            program->AddPermut(build->module, std::move(build->spec));''', r'''            program->AddPermut(build->module, std::move(build->spec));
+            ++alf70::shader_builds;''')
+edit(cache, r'''        new_program->AddPermut(module, std::move(spec));''', r'''        new_program->AddPermut(module, std::move(spec));
+        ++alf70::shader_builds;''')
+edit(cache, r'''        program->AddPermut(module, std::move(spec));''', r'''        program->AddPermut(module, std::move(spec));
+        ++alf70::shader_builds;''')
+edit(cache, r'''        build->pipeline->PublishStages(build->live_infos);''', r'''        build->pipeline->PublishStages(build->live_infos);
+        ++alf70::async_pipelines;''')

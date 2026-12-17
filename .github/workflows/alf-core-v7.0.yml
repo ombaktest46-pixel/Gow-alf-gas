@@ -14,6 +14,45 @@ concurrency:
   group: alf-core-v8.0
   cancel-in-progress: true
 jobs:
+  native-regressions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: erickmendes22/gow3_android_daedalus_fork
+          ref: a87b1894d4ddb8c424aa160bc679dd196f6313ea
+          path: native-source
+          persist-credentials: false
+      - name: Test native overlays independently of Gradle and Android downloads
+        run: |
+          python3 tools/android/aot-baseline/apply_v57_overlay.py native native-source
+          python3 tools/android/hybrid/apply.py native native-source
+          python3 tools/android/hybrid/v59.py native native-source
+          python3 tools/android/hybrid/v60.py native native-source
+          g++ -std=c++20 -O2 -I native-source/gpu/shadps4/video_core/renderer_vulkan tools/android/hybrid/test_combat60.cpp -o /tmp/combat60
+          /tmp/combat60
+          python3 tools/android/v7/native.py native-source
+          g++ -std=c++20 -O2 tools/android/v7/test_hints.cpp -o /tmp/hints
+          /tmp/hints
+          g++ -std=c++20 -O2 -I native-source/gpu/shadps4 tools/android/v7/test_ring.cpp -o /tmp/ring
+          /tmp/ring
+          cd native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shim tests/test_ub2_cpu_policy.cpp -o /tmp/alf-cpu-policy
+          env -u BB_AOT /tmp/alf-cpu-policy
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_dense_cpu_policy.cpp -o /tmp/alf-dense-policy
+          /tmp/alf-dense-policy
+          GOW3_ALF_DENSE_CACHE=1 /tmp/alf-dense-policy
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_readback_queue.cpp -o /tmp/alf-readback-queue
+          /tmp/alf-readback-queue
+          for opt in 1 2 3; do
+            g++ -std=c++20 -O$opt -I gpu/shadps4 ../tools/android/hybrid/readback59.cpp -o /tmp/read59
+            /tmp/read59
+          done
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I gpu/shadps4 tests/test_ub2_resource_memo.cpp -o /tmp/alf-resource-memo
+          /tmp/alf-resource-memo
+          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I gpu/shadps4 tests/test_warmup_inbox.cpp -o /tmp/alf-warmup-inbox
+          /tmp/alf-warmup-inbox
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -26,6 +65,11 @@ jobs:
       GOW3_JOBS: "3"
     steps:
       - uses: actions/checkout@v4
+      - name: Regression test Vulkan snapshot retries and GpuComm scheduling
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror tools/android/v7/test_v8.cpp -o /tmp/alf-v8
+          /tmp/alf-v8
+          python3 -m py_compile tools/android/v7/native.py tools/android/hybrid/v59.py
       - uses: actions/checkout@v4
         with:
           repository: erickmendes22/gow3_android_daedalus_fork

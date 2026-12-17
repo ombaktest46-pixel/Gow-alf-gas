@@ -25,3 +25,22 @@ inline bool saturated(unsigned utilization, bool active) {
     return utilization >= (active ? 72u : 90u);
 }
 }
+
+namespace alf80 {
+// GpuComm owns both samples and consumes them during its CPU policy tick.
+struct QueuePressure {
+    unsigned samples{}, queued{};
+    void observe(unsigned depth) {
+        if (samples == 4096) { samples /= 2; queued /= 2; }
+        ++samples;
+        queued += depth > 1;
+    }
+    bool consume(unsigned utilization, bool active) {
+        const bool loaded = samples >= 32 && 4 * queued >= samples;
+        samples = queued = 0;
+        return alf70::saturated(utilization, active) ||
+               (loaded && utilization >= (active ? 55u : 70u));
+    }
+};
+inline thread_local QueuePressure pressure;
+}
