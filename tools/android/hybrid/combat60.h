@@ -12,7 +12,7 @@
 
 namespace combat60 {
 struct Counters {
-    std::atomic<unsigned> draws{}, blended{}, msaa{}, submits{}, waits{};
+    std::atomic<unsigned> switches{}, draws{}, blended{}, msaa{}, submits{}, waits{};
 };
 inline Counters counters;
 inline const uint32_t* connect() {
@@ -29,16 +29,19 @@ inline const uint32_t* connect() {
     return static_cast<const uint32_t*>(ptr);
 }
 inline const uint32_t* const input = connect();
-inline void draw(bool blend, unsigned samples) {
+inline void draw(bool blend, unsigned samples, uint64_t shader) {
     if (!input) return;
     counters.draws.fetch_add(1,std::memory_order_relaxed);
     if (blend) {
+        static thread_local uint64_t previous=0;
+        if (previous!=shader) counters.switches.fetch_add(1,std::memory_order_relaxed);
+        previous=shader;
         counters.blended.fetch_add(1,std::memory_order_relaxed);
         if (samples>1) counters.msaa.fetch_add(1,std::memory_order_relaxed);
     }
 }
 struct Frame {
-    uint32_t us, draws, blend, msaa, submit, wait;
+    uint32_t us, draws, blend, msaa, submit, wait, switches;
 };
 struct Window {
     static constexpr unsigned N=12;
@@ -47,10 +50,10 @@ struct Window {
     void report(const char* phase) const {
         uint32_t times[256]{};
         uint64_t total=0, draw=0, blend=0, msaa=0, submit=0, wait=0;
-        unsigned missed=0;
+        unsigned missed=0, switches=0;
         for (unsigned i=0;i<valid;i++) {
             const auto& f=ring[i];
-            times[i]=f.us;
+            times[i]=f.us; switches+=f.switches;
             total+=f.us; missed+=f.us>16667;
             draw+=f.draws; blend+=f.blend; msaa+=f.msaa; submit+=f.submit; wait+=f.wait;
         }
@@ -59,8 +62,8 @@ struct Window {
 #else
         const auto peak=alf58::cpp_stats(times)>>32;
 #endif
-        std::fprintf(stderr,"ALF60 id=%u phase=%s frames=%u total_us=%llu peak_us=%u over16=%u draws=%llu blend=%llu blend_msaa=%llu submits=%llu readback_us=%llu\n",
-            sequence,phase,valid,(unsigned long long)total,unsigned(peak),missed,
+        std::fprintf(stderr,"ALF60 id=%u phase=%s frames=%u total_us=%llu peak_us=%u over16=%u blend_ps_changes=%u draws=%llu blend=%llu blend_msaa=%llu submits=%llu readback_us=%llu\n",
+            sequence,phase,valid,(unsigned long long)total,unsigned(peak),missed,switches,
             (unsigned long long)draw,(unsigned long long)blend,(unsigned long long)msaa,
             (unsigned long long)submit,(unsigned long long)wait);
     }
@@ -94,7 +97,7 @@ inline void frame() {
     previous=now;
     Frame f{uint32_t(std::min<int64_t>(dt,UINT32_MAX)),
         counters.draws.exchange(0), counters.blended.exchange(0), counters.msaa.exchange(0),
-        counters.submits.exchange(0), counters.waits.exchange(0)};
+        counters.submits.exchange(0), counters.waits.exchange(0), counters.switches.exchange(0)};
     const auto event=__atomic_load_n(input,__ATOMIC_ACQUIRE);
     if (primed) window.push(f,event);
     else { window.lastEvent=event; primed=true; }
