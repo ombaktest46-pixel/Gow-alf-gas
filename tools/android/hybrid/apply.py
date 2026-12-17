@@ -31,6 +31,24 @@ elif mode == "launcher":
     home = java / "com/gow3/android/feature/home/HomeScreen.kt"
     game = java / "ro/cobrabm/fexdroid/GameActivity.java"
     hud = game.with_name("PerfHudOverlay.java")
+    edit(home, '    ScreenColumn {', '''    androidx.compose.runtime.LaunchedEffect(supportsAot, aotBusy, pkgInstallBusy) {
+        if (supportsAot && !aotBusy && !pkgInstallBusy) {
+            val defaults = mapOf("render_resolution" to "540p", "fps_limit" to "60",
+                "async_shaders" to "0").filterKeys { iniValues[it].isNullOrBlank() }
+            if (defaults.isNotEmpty() && !applyChanges(defaults)) {
+                Toast.makeText(context, R.string.settings_save_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    ScreenColumn {''')
+    for path in (home, home.with_name("HomePopups.kt")):
+        edit(path, '["render_resolution"] ?: "720p"', '["render_resolution"] ?: "540p"')
+    edit(java / "com/gow3/android/data/LaunchParams.kt",
+         'defaultValue = "720p"', 'defaultValue = "540p"')
+    edit(game, 'displayResolution="720p"', 'displayResolution="540p"')
+    edit(game.with_name("SettingsDialog.java"), 'get("render_resolution","720p")),5',
+         'get("render_resolution","540p")),4')
+    edit(home, 'Text("DAEDALUS · "', 'Text("ALF V5.8 · "')
     edit(home, 'val switches = listOf(\n                    Triple("alf_disable_binding_memo"',
          'val switches = androidx.compose.runtime.remember { listOf(\n'
          '                    Triple("alf_wait_trace", "Log Vulkan wait times", "0"),\n'
