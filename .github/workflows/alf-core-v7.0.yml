@@ -283,7 +283,20 @@ jobs:
           apk=out/aot/GOW-Port-ALF-V8.0.apk
           "$bt/apksigner" sign --ks "$key" --ks-key-alias alf-aot --ks-pass pass:android --key-pass pass:android --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
-          python3 upstream/tools/android/bionic/validate_apk.py "$apk" --aapt "$bt/aapt" --dual-release
+          # The source APK was checked against upstream's identity before staging.
+          # Keep all payload checks and enforce the new identity on the signed output.
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("upstream/tools/android/bionic/validate_apk.py")
+          validator = src.read_text()
+          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.0'"),
+                           ("versionCode='2010839'", "versionCode='8000000'")]:
+              if validator.count(old) != 1:
+                  raise RuntimeError(f"Unexpected upstream APK identity check {old}")
+              validator = validator.replace(old, new)
+          src.with_name("validate_alf8.py").write_text(validator)
+          PY
+          python3 upstream/tools/android/bionic/validate_alf8.py "$apk" --aapt "$bt/aapt" --dual-release
           if [ "${{ matrix.renderer }}" = v4 ]; then
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk" --fx tools/android/aot-baseline/alf_fx.py --trace tools/android/aot-baseline/alf_wad_trace.py --gpu native-source/out/bionic/lib/libgow3gpu.so --llvm-nm "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           else
