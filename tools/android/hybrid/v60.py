@@ -23,9 +23,29 @@ elif mode == 'native':
     for path in (raster, scheduler):
         path.write_text('#include "combat60.h"\n'+path.read_text())
     anchor = '    const bool vrs_supported = instance.IsUb2VrsSupported();'
-    edit(raster, anchor, '''    if (combat60::input)
-        combat60::draw(pipeline->GetGraphicsKey().blend_controls[0].enable, pipeline->Ub2HostSamples());
+    edit(raster, anchor, '''    if (combat60::input) {
+        const auto* fragment=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        combat60::draw(pipeline->GetGraphicsKey().blend_controls[0].enable, pipeline->Ub2HostSamples(),
+                       fragment ? fragment->pgm_hash : 0);
+    }
 ''' + anchor, 2)
+    # Reuse the exact draw arguments, including signed base vertex. No batching across
+    # render passes or reordering of transparent primitives.
+    start = raster.read_text().index('    const bool bind_pipeline = scheduler.ShouldBindGraphicsPipeline(handle);')
+    src = raster.read_text()
+    call = src.index('    scheduler.RecordPreservingGraphicsBindings([=, this]',start)
+    finish = src.index('    });',call)+len('    });')
+    normal = src[call:finish]
+    assert 'predication.BeginDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);' in normal
+    assert 'predication.EndDraw(cmdbuf, zpass_query, pred.predicated, predicate_state);' in normal
+    body = normal.split('        const auto draw = [&] {\n')[1].split('\n        };')[0]
+    compact = '''    if (!bind_pipeline && !square && !gpu_predicate && !zpass_query) {
+        scheduler.RecordPreservingGraphicsBindings([=](vk::CommandBuffer cmdbuf) {
+''' + body + '''
+        });
+    } else {
+''' + '\n'.join('    '+line for line in normal.splitlines()) + '\n    }'
+    raster.write_text(src[:call]+compact+src[finish:])
     edit(raster, 'void Rasterizer::NoteFrameStart() {', '''void Rasterizer::NoteFrameStart() {
     combat60::frame();''')
     anchor = '    const u64 signal_value = work_semaphore.NextTick();'
