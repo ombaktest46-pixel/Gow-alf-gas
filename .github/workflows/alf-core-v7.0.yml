@@ -1,7 +1,7 @@
-name: ALF V8.1 GPU Stability and Memory Engine
+name: ALF V8.2 GPU Stability and Memory Engine
 on:
   push:
-    branches: [alf-core-v8.1]
+    branches: [alf-core-v8.2]
   workflow_dispatch:
     inputs:
       cpp_only:
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: alf-core-v8.1
+  group: alf-core-v8.2
   cancel-in-progress: true
 jobs:
   vulkan-retirement:
@@ -47,6 +47,9 @@ jobs:
           /tmp/combat60
           python3 tools/android/v7/native.py native-source
           python3 tools/android/v81/native.py native-source
+          python3 tools/android/v82/apply.py native native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I tools/android/v81 tools/android/v82/test.cpp -o /tmp/test82
+          /tmp/test82
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tools/android/v81/test.cpp -o /tmp/alf81
           /tmp/alf81
           python3 -c 'import subprocess; r=subprocess.run(["/tmp/alf81","loss"], capture_output=True); assert r.returncode==74 and b"result=-4" in r.stderr'
@@ -164,9 +167,9 @@ jobs:
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
-          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.1"').replace('versionCode = 2010839', 'versionCode = 8010000')
+          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.2"').replace('versionCode = 2010839', 'versionCode = 8020000')
           s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF V8.1"')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF"')
           p.write_text(s)
           PY
       - name: Resolve Gradle plugins before native build
@@ -183,9 +186,13 @@ jobs:
         if: inputs.cpp_only != true
         working-directory: tools/android/hybrid
         run: |
-          cat ../v7/budget.rs >> src/lib.rs
+          cat ../v7/budget.rs ../v82/policy.rs >> src/lib.rs
+          rustc --test ../v82/policy.rs -o /tmp/rust82
+          /tmp/rust82
           rustup target add aarch64-linux-android
           cargo build --release
+          g++ -std=c++20 -O2 -DALF_RUST -I../v81 ../v82/test.cpp target/release/libalf_wait.a -o /tmp/ffi82
+          /tmp/ffi82
           g++ -O3 -std=c++20 bench.cpp target/release/libalf_wait.a -o /tmp/wait-test
           /tmp/wait-test
           for opt in 1 2 3; do
@@ -208,6 +215,9 @@ jobs:
           /tmp/combat60
           python3 tools/android/v7/native.py native-source
           python3 tools/android/v81/native.py native-source
+          python3 tools/android/v82/apply.py native native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -I tools/android/v81 tools/android/v82/test.cpp -o /tmp/test82
+          /tmp/test82
           g++ -std=c++20 -O2 -Wall -Wextra -Werror tools/android/v81/test.cpp -o /tmp/alf81
           /tmp/alf81
           python3 -c 'import subprocess; r=subprocess.run(["/tmp/alf81","loss"], capture_output=True); assert r.returncode==74 and b"result=-4" in r.stderr'
@@ -279,6 +289,7 @@ jobs:
           python3 tools/android/hybrid/v59.py launcher upstream
           python3 tools/android/hybrid/v60.py launcher upstream
           python3 tools/android/v7/launcher.py upstream
+          python3 tools/android/v82/apply.py launcher upstream
       - name: Assemble AOT-only launcher
         run: |
           cd upstream
@@ -302,7 +313,7 @@ jobs:
           fi
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
-          apk=out/aot/GOW-Port-ALF-V8.1.apk
+          apk=out/aot/GOW-Port-ALF-Core-V8.2.apk
           "$bt/apksigner" sign --ks "$key" --ks-key-alias alf-aot --ks-pass pass:android --key-pass pass:android --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
           # The source APK was checked against upstream's identity before staging.
@@ -311,8 +322,8 @@ jobs:
           from pathlib import Path
           src = Path("upstream/tools/android/bionic/validate_apk.py")
           validator = src.read_text()
-          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.1'"),
-                           ("versionCode='2010839'", "versionCode='8010000'")]:
+          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.2'"),
+                           ("versionCode='2010839'", "versionCode='8020000'")]:
               if validator.count(old) != 1:
                   raise RuntimeError(f"Unexpected upstream APK identity check {old}")
               validator = validator.replace(old, new)
@@ -324,27 +335,27 @@ jobs:
           else
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
           fi
-          (cd out/aot && sha256sum GOW-Port-ALF-V8.1.apk > GOW-Port-ALF-V8.1.apk.sha256)
+          (cd out/aot && sha256sum GOW-Port-ALF-Core-V8.2.apk > GOW-Port-ALF-Core-V8.2.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GOW-Port-ALF-V8.1
+          name: GOW-Port-ALF-Core-V8.2
           path: |
-            out/aot/GOW-Port-ALF-V8.1.apk
-            out/aot/GOW-Port-ALF-V8.1.apk.sha256
+            out/aot/GOW-Port-ALF-Core-V8.2.apk
+            out/aot/GOW-Port-ALF-Core-V8.2.apk.sha256
       - name: Publish signed APK directly to GitHub Releases
-        if: success() && github.ref == 'refs/heads/alf-core-v8.1'
+        if: success() && github.ref == 'refs/heads/alf-core-v8.2'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tag="alf-v8.1-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          tag="alf-v8.2-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" \
-            out/aot/GOW-Port-ALF-V8.1.apk \
-            out/aot/GOW-Port-ALF-V8.1.apk.sha256 \
+            out/aot/GOW-Port-ALF-Core-V8.2.apk \
+            out/aot/GOW-Port-ALF-Core-V8.2.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "GOW Port ALF V8.1 GPU Stability and Memory Engine - build ${GITHUB_RUN_NUMBER}" \
+            --title "GOW Port ALF V8.2 GPU Stability and Memory Engine - build ${GITHUB_RUN_NUMBER}" \
             --notes "Signed and verified APK. Download the APK directly; no extraction required. Experimental ARM64 build. Adaptive submission depth, texture residency and Vulkan fault diagnostics. Device performance unverified." \
             --prerelease --latest=false
-          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-V8.1.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-Core-V8.2.apk" >> "$GITHUB_STEP_SUMMARY"

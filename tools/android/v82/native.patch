@@ -1,0 +1,531 @@
+diff --git a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+index b01d2d4f..81d21b78 100644
+--- a/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
++++ b/gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+@@ -653,6 +654,19 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_add
+     if (IsRegionGpuModified(device_addr, size)) {
+         return ObtainBuffer(device_addr, size, false);
+     }
++    static thread_local u64 waveBytes=0;
++    static thread_local u64 waveTick=0;
++    if (waveTick!=scheduler.CurrentTick()) {
++        waveTick=scheduler.CurrentTick();
++        waveBytes=0;
++    }
++    const auto cap82=alf82::budgetMB.load()*alf81::MiB;
++    if (waveBytes && waveBytes+size>cap82) {
++        scheduler.WaitHostCopies();
++        alf81::add(alf82::waves);
++        waveBytes=0;
++    }
++    waveBytes+=size;
+     alf81::add(alf81::staging,size);
+     const auto staging = staging_pool.Request(size, VideoCore::MemoryType::HostUncached,
+                                               instance.StorageMinAlignment());
+@@ -1210,9 +1224,11 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
+         .pSignalSemaphores = &signal_sema,
+     };
+ 
+-    info.AddWait(signal_sema, signal_tick);
++    alf81::guard();
+     auto submit_result = instance.GetSparseQueue().bindSparse(sparse_info);
+-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
++    if (submit_result!=vk::Result::eSuccess)
++        alf81::stop("sparse-bind",int(submit_result),signal_tick,memory_semaphore.KnownGpuTick());
++    info.AddWait(signal_sema, signal_tick);
+ 
+     pending_binds.clear();
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf81.h b/gpu/shadps4/video_core/renderer_vulkan/alf81.h
+index 117c5a92..5fa06360 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf81.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf81.h
+@@ -31,7 +31,7 @@ inline void add(Counter& v, U n=1) {
+     // No unwinding: destructors may submit, block on an unsignalled tick or touch a lost device.
+     // Only the isolated game process exits. Preserve the first failure across racing reporters.
+     if (!failed.exchange(true)) {
+-        std::fprintf(stderr,"ALF81 fatal=%s result=%d tick=%llu known=%llu submitted=%llu completed=%llu depth=%llu heap_used=%llu budget=%llu pooled=%llu pressure=%llu submit_peak_us=%llu core=%d\n",
++        std::fprintf(stderr,"ALF82_VULKAN_STABILITY fatal=%s result=%d tick=%llu known=%llu last_any_submit=%llu max_any_completed=%llu depth=%llu heap_used=%llu budget=%llu pooled=%llu pressure=%llu submit_peak_us=%llu core=%d\n",
+             where,result,(unsigned long long)tick,(unsigned long long)known,
+             (unsigned long long)submitted.load(),(unsigned long long)completed.load(),
+             (unsigned long long)depth.load(),(unsigned long long)used.load(),
+@@ -59,7 +59,7 @@ inline void report(const std::uint32_t* sorted) {
+     const U cpu=U(ts.tv_sec)*1000000+ts.tv_nsec/1000;
+     const long long cpu_avg=valid && prev && cpu>=prev ? static_cast<long long>((cpu-prev)/64) : -1;
+     prev=valid ? cpu : 0;
+-    std::fprintf(stderr,"ALF81 frames=64 core=%d gpucomm_cpu_us_avg=%lld wall_p50_us=%u p95_us=%u p99_us=%u max_us=%u heap_used=%llu budget=%llu pressure=%llu depth=%llu pool_bytes=%llu hits=%llu misses=%llu evictions=%llu alloc=%llu reuse=%llu upload_mip_bytes=%llu staging_bytes=%llu submits=%llu submit_us_total=%llu submit_us_max=%llu waits=%llu wait_us_total=%llu backing_skips=%llu merged_barriers=%llu\n",
++    std::fprintf(stderr,"ALF82_TEXTURE_POOL frames=64 core=%d gpucomm_cpu_us_avg=%lld wall_p50_us=%u p95_us=%u p99_us=%u max_us=%u heap_used=%llu budget=%llu pressure=%llu depth=%llu pool_bytes=%llu hits=%llu misses=%llu evictions=%llu alloc=%llu reuse=%llu upload_mip_bytes=%llu staging_bytes=%llu submits=%llu submit_us_total=%llu submit_us_max=%llu waits=%llu wait_us_total=%llu backing_skips=%llu merged_barriers=%llu\n",
+         sched_getcpu(),cpu_avg,sorted[31],sorted[60],sorted[63],sorted[63],L(used.load()),L(budget.load()),
+         L(pressure.load()),L(depth.load()),L(poolBytes.load()),read(hits),read(misses),read(evicted),
+         read(created),read(reused),read(upload),read(staging),read(submits),read(submitUs),read(peakSubmit),
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/frame.h b/gpu/shadps4/video_core/renderer_vulkan/frame.h
+index 67c816c5..6b85dc45 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/frame.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/frame.h
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ #pragma once
+ #include "budget.h"
+@@ -14,26 +15,12 @@ inline std::atomic<unsigned> misses{}, hits{}, compile_us{};
+ // GPU thread only. Worker snapshots do not count as draw-time lookups.
+ inline thread_local unsigned shader_hits{}, shader_builds{}, async_pipelines{};
+ inline unsigned target() {
+-    static const unsigned fps=[] {
+-        const char* value=std::getenv("GOW3_ALF_FPS");
+-        unsigned n=value?std::atoi(value):60;
+-        return n==30 || n==45 || n==120 || n==240 ? n : 60u;
+-    }();
+-    return fps;
++    return alf82::effectiveFps.load();
+ }
+ inline void frame(uint64_t pending) {
+     using namespace std::chrono;
+-    static thread_local steady_clock::time_point last{}, deadline{};
++    static thread_local steady_clock::time_point last{};
+     auto now=steady_clock::now();
+-    // The guest supports 60 Hz. Only the explicit 45 profile needs a renderer cap.
+-    if (target()==45) {
+-        const auto period=nanoseconds(1000000000/45);
+-        if (deadline>now) {
+-            std::this_thread::sleep_until(deadline);
+-            now=steady_clock::now();
+-        }
+-        deadline=std::max(deadline+period,now+period/2);
+-    }
+     const auto gap=duration_cast<microseconds>(now-last).count();
+     const bool first=last==steady_clock::time_point{};
+     last=now;
+@@ -59,12 +46,13 @@ inline void frame(uint64_t pending) {
+     const char* backend="cpp";
+ #endif
+     if (alf81::pressure.load()>=2) limit=4;
++    limit=std::min(limit,alf82::warm.load());
+     batch.store(limit,std::memory_order_relaxed);
+     std::sort(samples,samples+64);
+     alf81::report(samples);
+     rusage usage{};
+     getrusage(RUSAGE_SELF,&usage);
+-    std::fprintf(stderr,"ALF80 frames=64 target=%u median_us=%llu p95_us=%u p99_us=%u max_us=%u pending_est=%u warm_batch=%u policy=%s graphics_hits_batched=%u misses=%u build_us=%u shader_hits=%u shader_builds=%u async_pipelines=%u maxrss_kib=%ld\n",
++    std::fprintf(stderr,"ALF82_SHADER frames=64 target=%u median_us=%llu p95_us=%u p99_us=%u max_us=%u pending_est=%u warm_batch=%u policy=%s graphics_hits_batched=%u misses=%u build_us=%u shader_hits=%u shader_builds=%u async_pipelines=%u maxrss_kib=%ld\n",
+         target(),(samples[31]+uint64_t(samples[32]))/2ull,samples[60],samples[63],samples[63],peak,limit,backend,
+         hits.exchange(0),misses.exchange(0),compile_us.exchange(0),shader_hits,shader_builds,async_pipelines,long(usage.ru_maxrss));
+     shader_hits=shader_builds=async_pipelines=0;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+index d63677b1..b05312d3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_gpu_profiler.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -221,8 +222,10 @@ void GpuProfiler::Print() {
+         color1/frames,color2/frames,depth1/frames,depth2/frames,gap/frames,other/frames,
+         static_cast<unsigned long long>(skipped_samples),static_cast<unsigned long long>(failed_samples),
+         static_cast<unsigned long long>(saturated_marks));
++    if (!failed_samples && !saturated_marks)
++        alf82::gpuUs.store(static_cast<unsigned>(sum*1000/frames));
+     if (alf81::enabled())
+-        std::fprintf(stderr,"ALF81 timestamp_frames=%llu gpu_interval_ms_avg=%.4f msaa2_pass_ms_avg=%.4f queue_gap_ms_avg=%.4f saturated=%llu failed=%llu\n",
++        std::fprintf(stderr,"ALF82_GPU timestamp_frames=%llu gpu_interval_ms_avg=%.4f msaa2_pass_ms_avg=%.4f queue_gap_ms_avg=%.4f saturated=%llu failed=%llu\n",
+             (unsigned long long)frames,sum/frames,(color2+depth2)/frames,gap/frames,
+             (unsigned long long)saturated_marks,(unsigned long long)failed_samples);
+     const auto count=detail?sorted.size():std::min<std::size_t>(sorted.size(),12);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 4b8aa784..4a3d79aa 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -202,7 +202,7 @@ GraphicsPipeline::GraphicsPipeline(
+     if (key.num_samples > 1) {
+         static thread_local unsigned reports = 0;
+         if (reports++ < 8)
+-            std::fprintf(stderr, "ALF59 MSAA pipeline guest=%u depth=%u host=%u\n",
++            std::fprintf(stderr, "ALF82_MSAA pipeline guest=%u depth=%u host=%u\n",
+                          unsigned(key.num_samples), unsigned(key.depth_samples), unsigned(ub2_host_samples));
+     }
+     if (instance.IsUb2VrsSupported()) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+index 38da354b..818380fb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -313,8 +314,8 @@ Frame* Presenter::PrepareLastFrame() {
+         if (result == vk::Result::eTimeout) {
+             continue;
+         }
+-        ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
+-                   "Device lost during waiting for a frame");
++        if (result!=vk::Result::eTimeout)
++            alf81::stop("present-fence-wait",int(result),frame->ready_tick);
+     }
+ 
+     auto& scheduler = flip_scheduler;
+@@ -570,25 +571,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup&
+     SubmitInfo info{};
+     draw_scheduler.Flush(info);
+ 
+-    // gow3: the GPU command thread runs at most GOW3_FRAMES_AHEAD (default 1) guest frames
+-    // ahead of the GPU: it waits here for the frame that many flips back. When the GPU is the
+-    // bottleneck it finishes frames at an even rate; without this bound the command thread ran
+-    // ahead and then blocked wherever a resource ran out, so flips (and the guest's frame
+-    // timing) came in bursts: 12.5/25 ms alternation at 80 FPS. 0 turns it off.
+-    // The in-game menu changes it live (Gow3Settings::frames_queued; GOW3_FRAMES_AHEAD at start).
+-    const u32 frames_ahead = u32(std::max(0, Gow3Settings::Get().frames_queued.load()));
+-    if (!frames_ahead) {
+-        recent_frame_ticks.clear();
+-    } else {
+-        recent_frame_ticks.push_back(frame->ready_tick);
+-        while (recent_frame_ticks.size() > frames_ahead) {
+-            const u64 tick = recent_frame_ticks.front();
+-            recent_frame_ticks.pop_front();
+-            if (recent_frame_ticks.size() == frames_ahead) {
+-                draw_scheduler.Wait(tick);
+-            }
+-        }
++    static thread_local alf82::Controller ctl;
++    static thread_local bool first82=true;
++    auto& queue82=Gow3Settings::Get().frames_queued;
++    if (first82) {
++        queue82.store(alf82::setting("ALF82_QUEUE",2,0,4));
++        first82=false;
+     }
++    const unsigned requested=std::clamp(queue82.load(),0,4);
++    ctl.flip(recent_frame_ticks,draw_scheduler,frame->ready_tick,requested,
++             std::min<unsigned>(4,present_frames.size()));
+     return frame;
+ }
+ 
+@@ -786,6 +778,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+     // skip frame because of slow swapchain recreation. If a frame skip occurs, we skip signal
+     // the frame's present fence and future GetRenderFrame() call will hang waiting for this frame.
+     const auto reset_result = instance.GetDevice().resetFences(frame->present_done);
++    if (reset_result!=vk::Result::eSuccess) alf81::stop("present-fence-reset",int(reset_result),frame->ready_tick);
+     ASSERT_MSG(reset_result == vk::Result::eSuccess,
+                "Unexpected error resetting present done fence: {}", vk::to_string(reset_result));
+ 
+@@ -1278,7 +1271,8 @@ bool Presenter::PresentWithLsfg(Frame* frame) {
+         // Only reset the fence once its signaling submission is guaranteed
+         // to happen. The prior frame is already completed before reuse.
+         const auto reset_result = instance.GetDevice().resetFences(frame->present_done);
+-        ASSERT_MSG(reset_result == vk::Result::eSuccess,
++        if (reset_result!=vk::Result::eSuccess) alf81::stop("present-fence-reset",int(reset_result),frame->ready_tick);
++    ASSERT_MSG(reset_result == vk::Result::eSuccess,
+                    "Unexpected reset of LSFG present fence: {}", vk::to_string(reset_result));
+         info.AddSignal(frame->present_done);
+         scheduler.Flush(info);
+@@ -1320,14 +1314,16 @@ Frame* Presenter::GetRenderFrame() {
+     vk::Result result{};
+ 
+     const auto wait = [&]() {
++        const auto begin=alf81::us();
+         result = device.waitForFences(frame->present_done, false, std::numeric_limits<u64>::max());
++        alf81::add(alf82::fenceUs,alf81::us()-begin);
+         return result;
+     };
+ 
+     // Wait for the presentation to be finished so all frame resources are free
+     while (wait() != vk::Result::eSuccess) {
+-        ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
+-                   "Device lost during waiting for a frame");
++        if (result!=vk::Result::eTimeout)
++            alf81::stop("present-fence-wait",int(result),frame->ready_tick);
+         // Retry if the waiting times out
+         if (result == vk::Result::eTimeout) {
+             continue;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 61e9d807..2686b47d 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ #include "combat60.h"
+ #include "wait_stats.h"
+@@ -595,7 +596,8 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+ 
+     static constexpr std::array<vk::PipelineStageFlags, 4> wait_stage_masks = {
+         vk::PipelineStageFlagBits::eAllCommands,
+-        vk::PipelineStageFlagBits::eColorAttachmentOutput,
++        // Wait slot 1 can be a transfer source or sparse bind, not only a color target.
++        vk::PipelineStageFlagBits::eAllCommands,
+         vk::PipelineStageFlagBits::eAllCommands,
+         vk::PipelineStageFlagBits::eAllCommands,
+     };
+@@ -629,7 +631,16 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     alf81::publish(alf81::peakSubmit,elapsed81);
+     alf81::add(alf81::submits);
+     alf81::add(alf81::submitUs,elapsed81);
+-    if (submit_result == vk::Result::eSuccess) alf81::submitted.store(signal_value);
++    if (submit_result == vk::Result::eSuccess) {
++        submitted82=signal_value;
++        alf81::submitted.store(signal_value);
++    } else {
++        std::fprintf(stderr,"ALF82_VULKAN_STABILITY scheduler=%p tick=%llu prior=%llu known=%llu draw_tick=%llu draw_done=%llu result=%d submit_us=%llu waits=%u signals=%u fence=%d core=%d\n",
++            static_cast<void*>(this),alf82::L(signal_value),alf82::L(submitted82),
++            alf82::L(work_semaphore.KnownGpuTick()),alf82::L(alf82::drawTick.load()),
++            alf82::L(alf82::drawDone.load()),int(submit_result),alf82::L(elapsed81),
++            info.num_wait_semas,info.num_signal_semas,int(bool(info.fence)),sched_getcpu());
++    }
+     phase(6);
+     if (submit_result != vk::Result::eSuccess) {
+         // Log only CPU-side state. Do not query or reuse a failed Vulkan device.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 2e77a2c0..9935effc 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -1041,6 +1041,7 @@ private:
+         Common::UniqueFunction<void> callback;
+         u64 gpu_tick;
+     };
++    u64 submitted82{}; // protected by submit_mutex, local to this timeline
+     std::queue<PendingOp> pending_ops;
+     std::recursive_mutex pending_ops_mutex;
+     u32 pending_polls = 0; // gow3
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+index 07c4b3e1..ce497a65 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ // Adapted from Bloodborne-Android 2e472653; Android presentation infrastructure.
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // gow3: see vk_swapchain_ahb.h.
+@@ -46,7 +47,9 @@ bool WaitSyncFile(int fd, int timeout_ms) {
+     do {
+         ready = poll(&pfd, 1, timeout_ms);
+     } while (ready < 0 && errno == EINTR);
+-    return ready > 0;
++    if (ready<0 || (pfd.revents & (POLLERR|POLLNVAL|POLLHUP)))
++        alf81::stop("ahb-poll",ready<0 ? -errno : int(pfd.revents),0);
++    return (pfd.revents & POLLIN)!=0;
+ }
+ 
+ } // namespace
+@@ -271,8 +274,7 @@ void Swapchain::Destroy() {
+     vk::Device device = instance.GetDevice();
+     const auto wait_result = device.waitIdle();
+     if (wait_result != vk::Result::eSuccess) {
+-        LOG_WARNING(Render_Vulkan, "Failed to wait for device to become idle: {}",
+-                    vk::to_string(wait_result));
++        alf81::stop("ahb-destroy",int(wait_result),frame_counter);
+     }
+     for (Buffer& buffer : buffers) {
+         device.destroyImageView(buffer.view);
+@@ -314,6 +316,13 @@ void Swapchain::HandleRelease(Gow3Present::Release& release) {
+         return;
+     }
+     Buffer& buffer = buffers[release.index];
++    if (!buffer.at_display) {
++        if (release.fence_fd>=0) close(release.fence_fd);
++        std::fprintf(stderr,"ALF82_VULKAN_STABILITY duplicate_release generation=%u index=%u\n",
++                     generation,release.index);
++        return;
++    }
++    buffer.at_display=false;
+     if (buffer.release_fd >= 0) {
+         close(buffer.release_fd);
+     }
+@@ -355,6 +364,7 @@ bool Swapchain::AcquireNextImage() {
+     }
+     image_index = free_queue.front();
+     free_queue.pop_front();
++    if (buffers[image_index].at_display) alf81::stop("ahb-reuse",0,frame_counter);
+     ImportAcquire(image_index);
+     return !needs_recreation;
+ }
+@@ -379,6 +389,8 @@ void Swapchain::ImportAcquire(u32 index) {
+             buffer.acquire_imported = true; // the driver owns the fd now
+             return;
+         }
++        if (result==vk::Result::eErrorDeviceLost)
++            alf81::stop("ahb-import",int(result),frame_counter);
+         LOG_WARNING(Render_Vulkan,
+                     "Importing the release fence failed ({}): waiting for fences on the CPU instead",
+                     vk::to_string(result));
+@@ -397,18 +409,7 @@ int Swapchain::ExportPresentReady() {
+         .handleType = vk::ExternalSemaphoreHandleTypeFlagBits::eSyncFd,
+     });
+     if (result != vk::Result::eSuccess) {
+-        // Without the fence the app would read a half-drawn buffer: wait for the GPU here.
+-        static bool logged = false;
+-        if (!logged) {
+-            logged = true;
+-            LOG_ERROR(Render_Vulkan,
+-                      "Exporting the present-ready semaphore as a sync file failed ({}): falling "
+-                      "back to waiting for the GPU on every frame",
+-                      vk::to_string(result));
+-        }
+-        const auto idle = instance.GetDevice().waitIdle();
+-        ASSERT_MSG(idle == vk::Result::eSuccess, "waitIdle failed: {}", vk::to_string(idle));
+-        return -1;
++        alf81::stop("ahb-export",int(result),frame_counter);
+     }
+     return fd; // -1 is possible too: the semaphore was already signaled
+ }
+@@ -420,7 +421,7 @@ bool Swapchain::Present() {
+         if (!client.SendFrame(generation, image_index, frame_counter, width, height, fence_fd)) {
+             PeerGone();
+         }
+-        // The buffer is the app's until its release.
++        buffers[image_index].at_display=true;
+     } else {
+         // Nobody shows it: the sync file is dropped, the buffer is free at once.
+         free_queue.push_back(image_index);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+index 854f3b1e..165a2871 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+@@ -95,6 +95,7 @@ private:
+         vk::Image image{};
+         vk::DeviceMemory memory{};
+         vk::ImageView view{};
++        bool at_display{};
+         int release_fd{-1}; ///< the app's release fence of the last frame, until it is waited on
+         bool acquire_imported{false}; ///< release_fd was imported into image_acquired[index]
+     };
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 0dc33dd0..601d1bab 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+@@ -96,14 +97,19 @@ void ImagePool81::recycle(UniqueImage& item, u64 tick, u64 completed) {
+         ci.samples!=vk::SampleCountFlagBits::e1 ||
+         (ci.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) return;
+     std::scoped_lock lock{mutex};
+-    if (alf81::pressure.load()!=0) return;
+-    retired.put(item,24*alf81::MiB,tick,completed);
++    const auto cap=alf82::poolCap(alf81::pressure.load(),alf81::used.load(),alf81::budget.load());
++    if (!retired.put(item,cap,tick,completed)) alf81::add(alf82::poolReject);
+     alf81::poolBytes.store(retired.bytes);
+ }
+-void ImagePool81::trim() {
++void ImagePool81::trim(u64 limit) {
+     std::scoped_lock lock{mutex};
+-    retired.clear();
+-    alf81::poolBytes.store(0);
++    for (auto& e:retired.entries) {
++        if (retired.bytes<=limit) break;
++        if (!e) continue;
++        retired.bytes-=e.size_bytes;
++        e.Destroy();
++    }
++    alf81::poolBytes.store(retired.bytes);
+ }
+ void ImagePool81::acquire(UniqueImage& out, const vk::ImageCreateInfo& ci) {
+     if (!alf81::poolBytes.load() || ci.pNext || ci.queueFamilyIndexCount) return;
+diff --git a/gpu/shadps4/video_core/texture_cache/image.h b/gpu/shadps4/video_core/texture_cache/image.h
+index 03ea3e5c..0adaf0e4 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.h
++++ b/gpu/shadps4/video_core/texture_cache/image.h
+@@ -92,7 +92,7 @@ struct ImagePool81 {
+     alf81::Retired<UniqueImage,32> retired;
+     void recycle(UniqueImage& item, u64 tick, u64 completed);
+     void acquire(UniqueImage& out, const vk::ImageCreateInfo& ci);
+-    void trim();
++    void trim(u64 limit=0);
+ };
+ 
+ struct Image {
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index d52ed8c8..a501fd8f 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ #include "../renderer_vulkan/combat60.h"
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+@@ -1558,6 +1559,7 @@ void TextureCache::RefreshImage(Image& image) {
+     const u64 base81=narrow81 ? first81 : 0;
+     const u64 span81=narrow81 ? end81-base81 : image.info.guest_size;
+     Gow3Stats::image_upload_bytes.fetch_add(payload81,std::memory_order_relaxed);
++    alf82::uploadBytes.fetch_add(payload81,std::memory_order_relaxed);
+     alf81::add(alf81::upload,payload81);
+     const auto [in_buffer, in_offset] =
+         buffer_cache.ObtainBufferForImage(image.info.guest_address+base81,span81);
+@@ -1801,7 +1803,10 @@ void TextureCache::GarbageCollectImages() {
+         }();
+         if (instance.IsIntegrated() || forced_budget || low_memory) {
+             u64 budget = forced_budget ? forced_budget : current_budget;
+-            constexpr u64 low_memory_headroom = 384_MB;
++            // Preserve an emergency reserve while avoiding a second 384 MiB
++            // discount on the driver's already dynamic shared-heap budget.
++            const u64 low_memory_headroom = alf82::options().relief ? 384_MB :
++                std::clamp<u64>(budget/12,96_MB,256_MB);
+             if (low_memory && !forced_budget && budget > low_memory_headroom + 512_MB) {
+                 budget -= low_memory_headroom;
+             }
+@@ -1815,7 +1820,8 @@ void TextureCache::GarbageCollectImages() {
+     const auto level81=residency81.update(total_used_memory,trigger_gc_memory,
+                                             pressure_gc_memory,critical_gc_memory);
+     alf81::pressure.store(level81);
+-    if (level81 && alf81::poolBytes.load()) pool81.trim();
++    const auto cap82=alf82::poolCap(level81,total_used_memory,alf81::budget.load());
++    if (alf81::poolBytes.load()>cap82) pool81.trim(cap82);
+     if (!level81 && trigger_gc_memory) return;
+     // One allowance shared by clean and ordinary passes. Keep critical recovery available.
+     alf81::Sweep sweep81 = level81>=3 ? alf81::Sweep{96,192*alf81::MiB} :
+@@ -1854,6 +1860,7 @@ void TextureCache::GarbageCollectImages() {
+             return true;
+         }
+         auto& image = slot_images[image_id];
++        if (image.tick_accessed_last>scheduler.AlfCompleted()) return false;
+         if (clean_only && True(image.flags & ImageFlagBits::GpuModified)) {
+             return false;
+         }
+@@ -1911,7 +1918,9 @@ void TextureCache::GarbageCollectImages() {
+         // The ordinary pass still handles older GPU-written images with its original ages.
+         configure(true);
+         clean_only = true;
+-        const u64 min_age = low_memory ? (aggresive ? 4 : 12) : (aggresive ? 32 : 64);
++        const auto actualBudget=alf81::budget.load();
++        const bool emergency=actualBudget && total_used_memory>=actualBudget-actualBudget/16;
++        const u64 min_age = emergency ? 4 : low_memory ? (aggresive ? 16 : 32) : (aggresive ? 32 : 64);
+         num_deletions = low_memory ? (aggresive ? 96 : 32) : (aggresive ? 24 : 8);
+         if (gc_tick >= min_age) {
+             lru_cache.ForEachItemBelow(gc_tick - min_age, clean_up);
+diff --git a/gpu/shim/gow3_graphics.h b/gpu/shim/gow3_graphics.h
+index 92fa0bf9..764545ec 100644
+--- a/gpu/shim/gow3_graphics.h
++++ b/gpu/shim/gow3_graphics.h
+@@ -59,10 +59,10 @@ inline int ParseEngineFps(int value) {
+     return IndexOf(EngineFps, value, -1) >= 0 ? value : 120;
+ }
+ 
+-/// Frames the GPU command thread may queue ahead of the GPU; 0 = unbounded.
+-inline constexpr std::array<int, 3> FramesQueued = {1, 2, 0};
++/// Frames the GPU command thread may queue ahead of the GPU; 0 = adaptive.
++inline constexpr std::array<int, 5> FramesQueued = {1, 2, 3, 4, 0};
+ inline int ParseFramesQueued(int value) {
+-    return IndexOf(FramesQueued, value, -1) >= 0 ? value : 1;
++    return IndexOf(FramesQueued, value, -1) >= 0 ? value : 2;
+ }
+ /// Forced anisotropic filtering levels; 0 keeps the game's sampler choice.
+ inline constexpr std::array<int, 5> Anisotropies = {0, 2, 4, 8, 16};
+diff --git a/gpu/shim/gow3_overlay.cpp b/gpu/shim/gow3_overlay.cpp
+index c439ddab..9487f876 100644
+--- a/gpu/shim/gow3_overlay.cpp
++++ b/gpu/shim/gow3_overlay.cpp
+@@ -466,7 +466,7 @@ void PerformanceTab() {
+         if (s.applied_engine_fps < s.startup_engine_fps) {
+             InfoRow("Engine frame rate", "60 FPS: the frame rate patch is not available for this game build");
+         }
+-        static const char* const queued_labels[] = {"1 (lowest latency)", "2", "Unlimited"};
++        static const char* const queued_labels[] = {"1 (lowest latency)", "2", "3", "4 (capacity limited)", "Auto"};
+         ChoiceRow("Frames queued", s.frames_queued, queued_labels, G::FramesQueued.data(),
+                   int(G::FramesQueued.size()), "More frames queued: steadier FPS, slower response to input.");
+         CheckRow("Compile new shaders in the background", s.async_shaders,
