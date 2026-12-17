@@ -23,11 +23,12 @@ constexpr Word words(Word h) {
 constexpr Word minimum(Word opcode) {
     switch (opcode) {
     case 0x10: return 0;
-    case 0x20: case 0x26: case 0x2d: return 2;
+    case 0x16: case 0x20: case 0x26: case 0x2d: case 0x39: return 2;
     case 0x11: case 0x22: case 0x33: case 0x37: case 0x3f: return 3;
     case 0x15: case 0x24: case 0x25: case 0x35: case 0x48: case 0x83: return 4;
     case 0x27: case 0x47: return 5;
-    case 0x3c: case 0x50: return 6;
+    case 0x2c: case 0x38: case 0x3c: case 0x49: case 0x50: return 6;
+    case 0x9d: return 9;
     default: return 1;
     }
 }

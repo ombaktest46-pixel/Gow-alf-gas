@@ -8,6 +8,9 @@ int main(int argc,char**) {
     assert(valid(0x8fff0000,1) && valid(0xffff1000,1));
     assert(!valid(0xffff6900,1) && !valid(0xc0042700,5));
     assert(!valid(0xc0002700,6) && valid(0xc0042700,6));
+    assert(!valid(0xc0003900,2) && !valid(0xc0024900,4));
+    assert(!valid(0xc0013700,3) && valid(0xc0033700,5));
+    assert(!valid(0xc0042c00,6) && valid(0xc0052c00,7));
     assert(fits(2,3,5) && !fits(3,3,5) && !fits(size_t(-1),1,5));
     for (unsigned n=2;n<=16384;n++) {
         const Word h=0xc0001000|((n-2)<<16);

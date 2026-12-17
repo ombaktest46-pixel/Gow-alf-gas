@@ -14,7 +14,7 @@ index 65087ec8..1727a8f0 100644
                                           nullptr);
  
 diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
-index c87c95ea..d63cf6ef 100644
+index c87c95ea..402f2e1f 100644
 --- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
 +++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
 @@ -71,16 +71,8 @@ std::array<u8, 48_KB> Liverpool::ConstantEngine::constants_heap;
@@ -129,7 +129,20 @@ index c87c95ea..d63cf6ef 100644
                      break;
                  }
  
-@@ -1016,7 +1020,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -965,8 +969,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                         const auto marker_sz = nop->header.count.Value() * 2;
+                         const std::string_view label{
+                             reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
+-                        const u32 color = *reinterpret_cast<const u32*>(
+-                            reinterpret_cast<const u8*>(&nop->data_block[1]) + marker_sz);
++                        if (marker_sz+sizeof(u32)>(count-1)*sizeof(u32))
++                            alf83::fault("marker",dcb.front(),dcb.size(),count);
++                        u32 color;
++                        std::memcpy(&color,reinterpret_cast<const u8*>(&nop->data_block[1])+marker_sz,sizeof(color));
+                         rasterizer->ScopedMarkerInsertColor(label, color, true);
+                     }
+                     break;
+@@ -1016,7 +1022,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
  
                      const auto nop_offset = header->type3.count;
                      if (nop_offset == 0x0e || nop_offset == 0x0d || nop_offset == 0x0b) {
@@ -138,7 +151,7 @@ index c87c95ea..d63cf6ef 100644
                                     "NOP hint is missing in CB setup sequence");
                          last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
                      } else {
-@@ -1039,7 +1043,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1039,7 +1045,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
  
                      const auto nop_offset = header->type3.count;
                      if (nop_offset == 0x04) {
@@ -147,7 +160,7 @@ index c87c95ea..d63cf6ef 100644
                                     "NOP hint is missing in CB setup sequence");
                          last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
                      }
-@@ -1047,7 +1051,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1047,7 +1053,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                  }
                  case ContextRegs::DbZInfo: {
                      if (header->type3.count == 8) {
@@ -156,7 +169,7 @@ index c87c95ea..d63cf6ef 100644
                                     "NOP hint is missing in DB setup sequence");
                          last_db_extent.raw = payload[21];
                      } else {
-@@ -1066,7 +1070,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1066,7 +1072,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
  
                  if (set_data->reg_offset >= 0x200 &&
                      set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
@@ -165,7 +178,38 @@ index c87c95ea..d63cf6ef 100644
                      auto* addr = reinterpret_cast<u32*>(&mapped_queues[GfxQueueId].cs_state) +
                                   (set_data->reg_offset - 0x200);
                      std::memcpy(addr, header + 2, set_size);
-@@ -1448,6 +1452,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1283,6 +1289,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+             }
+             case PM4ItOpcode::EventWrite: {
+                 const auto* event = reinterpret_cast<const PM4CmdEventWrite*>(header);
++                if (event->event_index.Value()==EventIndex::ZpassDone &&
++                    event->event_type.Value()==EventType::PixelPipeStatDump && count<3)
++                    alf83::fault("event-address",dcb.front(),dcb.size(),count);
+                 LOG_DEBUG(Render, "Encountered EventWrite: event_type = {}, event_index = {}",
+                           magic_enum::enum_name(event->event_type.Value()),
+                           magic_enum::enum_name(event->event_index.Value()));
+@@ -1350,16 +1359,16 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 if (rasterizer) {
+                     // In order with the draws (on the draw recording thread when in use).
+                     Gow3WriteLog::NoteIntent(write_data->Address<u64>(), write_data->data,
+-                                           (count - 2) * sizeof(u32),
++                                           write_data->Size(),
+                                            Gow3WriteLog::WriteDataIntent);
+                     if (rasterizer->RunInOrder(&RunWriteData, header, (count + 1) * sizeof(u32),
+                                                Gow3Toggle::PipelinedMemoryWrites)) {
+-                        NotePendingWrite(*write_data, (count - 2) * sizeof(u32));
++                        NotePendingWrite(*write_data, write_data->Size());
+                         rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(),
+-                                                        (count - 2) * sizeof(u32));
++                                                        write_data->Size());
+                     }
+                 } else {
+-                    std::memcpy(write_data->Address<u64*>(), write_data->data, (count - 2) * 4);
++                    std::memcpy(write_data->Address<u64*>(), write_data->data, write_data->Size());
+                 }
+                 break;
+             }
+@@ -1448,6 +1457,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                      YIELD_GFX();
                      RESUME_GFX(task);
                  }
@@ -173,7 +217,7 @@ index c87c95ea..d63cf6ef 100644
                  break;
              }
              case PM4ItOpcode::IncrementDeCounter: {
-@@ -1455,7 +1460,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+@@ -1455,7 +1465,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                  break;
              }
              case PM4ItOpcode::WaitOnCeCounter: {
@@ -182,7 +226,7 @@ index c87c95ea..d63cf6ef 100644
                      RESUME_GFX(ce_task);
                  }
                  break;
-@@ -1551,26 +1556,23 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1551,26 +1561,23 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
          }
  
          auto* header = reinterpret_cast<const PM4Header*>(acb.data());
@@ -225,7 +269,7 @@ index c87c95ea..d63cf6ef 100644
          }
  
          if (header->type == 2) {
-@@ -1610,6 +1612,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1610,6 +1617,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                  YIELD_ASC(vqid);
                  RESUME_ASC(task, vqid);
              }
@@ -233,7 +277,7 @@ index c87c95ea..d63cf6ef 100644
              break;
          }
          case PM4ItOpcode::DmaData: {
-@@ -1645,7 +1648,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1645,7 +1653,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                  const VAddr dst_addr = dma_data->DstAddress<VAddr>();
                  const PM4Header* header =
                      reinterpret_cast<const PM4Header*>(dst_addr - sizeof(PM4Header));
@@ -242,7 +286,7 @@ index c87c95ea..d63cf6ef 100644
                      num_bytes == sizeof(PM4CmdDispatchIndirect::GroupDimensions) &&
                      header->type == 3 && header->type3.opcode == PM4ItOpcode::DispatchDirect) {
                      indirect_patches.emplace_back(header, src_addr);
-@@ -1677,11 +1680,12 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1677,11 +1685,12 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
  
              if (set_data->reg_offset >= 0x200 &&
                  set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
@@ -256,7 +300,15 @@ index c87c95ea..d63cf6ef 100644
                  std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
                              header + 2, set_size);
                  // gow3: interleaves with the graphics stream at an unpredictable point, so
-@@ -1834,46 +1838,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+@@ -1727,6 +1736,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+             break;
+         }
+         case PM4ItOpcode::DispatchIndirect: {
++            if (total<4) alf83::fault("dispatch-mec",raw,acb.size(),held);
+             const auto* dispatch_indirect =
+                 reinterpret_cast<const PM4CmdDispatchIndirectMec*>(header);
+             auto& cs_program = GetCsRegs();
+@@ -1834,46 +1844,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
      FIBER_EXIT;
  }
  
@@ -305,7 +357,7 @@ index c87c95ea..d63cf6ef 100644
      // The copy for the draw preparation workers is made before taking the queue lock, which
      // the GPU thread needs to pick up work.
      auto* draw_prep = rasterizer ? &rasterizer->GetDrawPreparation() : nullptr;
-@@ -1886,7 +1855,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
+@@ -1886,7 +1861,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
              seq = gfx_submit_seq++;
              draw_prep->Enqueue(seq, std::move(prep_submission));
          }
@@ -380,6 +432,21 @@ index bfc9e9b5..0bc6b58b 100644
          std::queue<Task::Handle> submits{};
          ComputeProgram cs_state{};
      };
+diff --git a/gpu/shadps4/video_core/amdgpu/pm4_cmds.h b/gpu/shadps4/video_core/amdgpu/pm4_cmds.h
+index ea68bc82..e5f01e38 100644
+--- a/gpu/shadps4/video_core/amdgpu/pm4_cmds.h
++++ b/gpu/shadps4/video_core/amdgpu/pm4_cmds.h
+@@ -697,7 +697,9 @@ struct PM4CmdWaitRegMem {
+     }
+ 
+     bool Test(std::span<const u32> regs) const {
+-        return TestValue(mem_space.Value() == MemSpace::Memory ? *Address() : regs[Reg()]);
++        if (mem_space.Value()==MemSpace::Memory) return TestValue(*Address());
++        ASSERT_MSG(Reg()<regs.size(), "WAIT_REG_MEM outside register file: {}", Reg());
++        return TestValue(regs[Reg()]);
+     }
+ 
+     bool TestValue(u32 value) const {
 diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf81.h b/gpu/shadps4/video_core/renderer_vulkan/alf81.h
 index 5fa06360..5f9668b6 100644
 --- a/gpu/shadps4/video_core/renderer_vulkan/alf81.h
