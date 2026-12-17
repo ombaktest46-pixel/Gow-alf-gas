@@ -49,6 +49,13 @@ internal fun parse82(input:String):Map<String,String> {
     return map
 }
 
+internal fun changes82(current:Map<String,String>, edits:Map<String,String>):Map<String,String> {
+    if ("alf82_limit" !in edits) return edits
+    // FpsSelection derives VSync from the guest clock. Keep presentation independent.
+    return mapOf("vsync" to (current["vsync"] ?: "0")) + edits +
+        mapOf("fps_limit" to "60","engine_fps" to "60","alf_pace45" to "0")
+}
+
 @Composable
 internal fun Profile82(ini:Map<String,String>, enabled:Boolean, save:(Map<String,String>)->Unit) {
     val ctx=LocalContext.current
@@ -57,7 +64,7 @@ internal fun Profile82(ini:Map<String,String>, enabled:Boolean, save:(Map<String
     var clear by remember { mutableStateOf("") }
     val tabs=listOf("General","FPS & pacing","Rendering","Textures","Effects","Performance","CPU","GPU","Experimental","HUD")
     fun note(s:String)=Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()
-    fun apply82(m:Map<String,String>)=save(m+mapOf("fps_limit" to "60","engine_fps" to "60","alf_pace45" to "0"))
+    fun apply82(m:Map<String,String>)=save(changes82(values,m))
     @Composable fun buttons(labels:List<String>, selected:Int=-1, action:(Int)->Unit) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
             labels.forEachIndexed { i,s -> OutlinedButton(enabled=enabled,onClick={action(i)}) { Text(if(i==selected) "✓ "+s else s) } }
@@ -87,6 +94,7 @@ internal fun Profile82(ini:Map<String,String>, enabled:Boolean, save:(Map<String
             buttons(listOf("Extreme Low","Very Low","Low","Medium","High","Original")){apply82(preset82(it))}
             buttons(listOf("Copy profile","Import from clipboard")) {
                 val cb=ctx.getSystemService(ClipboardManager::class.java)
+                    ?: return@buttons note("Clipboard unavailable")
                 runCatching {
                     if(it==0){
                         val data=defaults82.keys.joinToString("\n","ALF82\n"){k-> k+"="+values[k]}

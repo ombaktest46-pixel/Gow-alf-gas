@@ -71,3 +71,6 @@ s=p.read_text().replace('    void alfLog(String line) {','''    private volatile
 s=s.replace('    void alfReset() {','    void alfReset() {\n        queue82=times82=memory82="";').replace('new String[7]','new String[10]').replace('        return alfDisplay;', '''        alfDisplay[7]=queue82; alfDisplay[8]=times82; alfDisplay[9]=memory82;
         return alfDisplay;''').replace('lineH*9','lineH*(queue82.isEmpty()?9:12)')
 p.write_text(s)
+tests=java.parents[1]/'test/java/com/gow3/android/feature/home'
+tests.mkdir(parents=True,exist_ok=True)
+shutil.copy(here/'Profile82Test.kt',tests)
