@@ -2,6 +2,8 @@
 #include <cassert>
 #include <memory>
 struct Item {
+    explicit Item() = default;
+    Item(std::unique_ptr<int> p, alf81::U bytes) : id(std::move(p)), size_bytes(bytes) {}
     std::unique_ptr<int> id;
     alf81::U size_bytes{};
     explicit operator bool() const { return bool(id); }

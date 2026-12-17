@@ -43,7 +43,8 @@ struct Sweep {
 // Fixed storage and no global handles across device sessions.
 template<class T, unsigned N>
 struct Retired {
-    std::array<T,N> entries{};
+    // Default-initialize each move-only handle directly (UniqueImage has an explicit ctor).
+    std::array<T,N> entries;
     U bytes{};
     void clear() {
         for (auto& e : entries) e = T{};
