@@ -198,24 +198,11 @@ edit(cache,'    // Create and register a new image\n    if (!image_id) {',
     // Create and register a new image
     if (!image_id) {''')
 
-# Sample usage and budget in one driver call. Guest byte estimates must never
-# wrap when a driver reports a smaller number than an image's logical extent.
-edit(vk/'vk_instance.h','    [[nodiscard]] u64 GetDeviceMemoryUsage() const;',
-     '    [[nodiscard]] u64 GetDeviceMemoryUsage(u64* budget81=nullptr) const;')
-edit(vk/'vk_instance.cpp','u64 Instance::GetDeviceMemoryUsage() const {',
-     'u64 Instance::GetDeviceMemoryUsage(u64* budget81) const {\n    if (budget81) *budget81=0;')
-edit(vk/'vk_instance.cpp','        total_usage += memory_budget_props.heapUsage[heap];',
-'''        total_usage += memory_budget_props.heapUsage[heap];
-        if (budget81) *budget81 += memory_budget_props.heapBudget[heap];''')
-edit(cache,'    total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);',
-     '    total_used_memory -= std::min<u64>(total_used_memory,Common::AlignUp(image.info.guest_size,1024));')
-edit(cache,'        total_used_memory = instance.GetDeviceMemoryUsage();',
-'''        u64 raw_budget81{};
-        total_used_memory = instance.GetDeviceMemoryUsage(&raw_budget81);
+# Reuse the single usage/budget snapshot produced by the V5.6 overlay.
+edit(cache,'        total_used_memory = instance.GetDeviceMemoryUsage(&current_budget);',
+'''        total_used_memory = instance.GetDeviceMemoryUsage(&current_budget);
         alf81::used.store(total_used_memory);
-        alf81::budget.store(raw_budget81);''')
-edit(cache,'forced_budget ? forced_budget : instance.GetDeviceMemoryBudgetNow()',
-     'forced_budget ? forced_budget : raw_budget81')
+        alf81::budget.store(current_budget);''')
 edit(cache,'    if (total_used_memory < trigger_gc_memory) {\n        return;\n    }\n    std::scoped_lock lock{mutex};',
 '''    const auto level81=residency81.update(total_used_memory,trigger_gc_memory,
                                             pressure_gc_memory,critical_gc_memory);
