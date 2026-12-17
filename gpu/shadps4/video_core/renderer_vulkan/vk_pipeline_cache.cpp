@@ -343,13 +343,23 @@ struct PipelineCache::DriverCacheState {
         std::scoped_lock lock{mutex};
         const auto& api = VULKAN_HPP_DEFAULT_DISPATCHER;
         for (size_t index = 0; index < caches.size(); ++index) {
-            size_t size = 0;
-            auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
-            if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
-            std::vector<u8> bytes(size);
-            result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
-            if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
-            bytes.resize(size);
+            // The cache may grow between the size query and the data query.
+            // Never replace the last good checkpoint with a partial snapshot.
+            std::vector<u8> bytes;
+            bool complete = false;
+            for (unsigned attempt = 0; attempt < 3; ++attempt) {
+                size_t size = 0;
+                auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
+                if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) break;
+                bytes.resize(size);
+                result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
+                if (result == VK_INCOMPLETE) continue;
+                if (result != VK_SUCCESS || size > bytes.size() || size < 32) break;
+                bytes.resize(size);
+                complete = true;
+                break;
+            }
+            if (!complete) continue;
             const u64 hash = DriverCacheFile::Checksum(bytes);
             if (saved_hashes[index] == hash) continue;
             if (DriverCacheFile::Save(File(index), bytes, identity)) {
@@ -496,10 +506,14 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     const auto driver_info = vk::PipelineCacheCreateInfo{
         .initialDataSize = driver_data.size(), .pInitialData = driver_data.empty() ? nullptr : driver_data.data()};
     auto created_cache = instance.GetDevice().createPipelineCacheUnique(driver_info);
-    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
+    const bool restored_driver_cache =
+        created_cache.result == vk::Result::eSuccess && !driver_data.empty();
+    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty()) {
+        LOG_WARNING(Render_Vulkan, "Driver pipeline cache rejected; starting with empty cache");
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
+    }
     auto [cache_result, cache] = std::move(created_cache);
-    if (cache_result == vk::Result::eSuccess && !driver_data.empty())
+    if (restored_driver_cache)
         std::printf("Driver pipeline cache: loaded %zu bytes\n", driver_data.size());
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));
