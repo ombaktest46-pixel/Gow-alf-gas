@@ -1,0 +1,622 @@
+diff --git a/gpu/shadps4/core/libraries/gnmdriver/gnmdriver.cpp b/gpu/shadps4/core/libraries/gnmdriver/gnmdriver.cpp
+index 65087ec8..1727a8f0 100644
+--- a/gpu/shadps4/core/libraries/gnmdriver/gnmdriver.cpp
++++ b/gpu/shadps4/core/libraries/gnmdriver/gnmdriver.cpp
+@@ -2927,10 +2927,6 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+         sdk_version = 0;
+     }
+ 
+-    if (EmulatorSettings.IsCopyGpuBuffers()) {
+-        liverpool->ReserveCopyBufferSpace();
+-    }
+-
+     Platform::IrqC::Instance()->Register(Platform::InterruptId::GpuIdle, ResetSubmissionLock,
+                                          nullptr);
+ 
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.cpp b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+index c87c95ea..d63cf6ef 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.cpp
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.cpp
+@@ -71,16 +71,8 @@ std::array<u8, 48_KB> Liverpool::ConstantEngine::constants_heap;
+ static thread_local u64 ub2_packet_progress = 0;
+ #endif
+ static std::span<const u32> NextPacket(std::span<const u32> span, size_t offset) {
+-    if (offset > span.size()) {
+-        LOG_ERROR(
+-            Lib_GnmDriver,
+-            ": packet length exceeds remaining submission size. Packet dword count={}, remaining "
+-            "submission dwords={}",
+-            offset, span.size());
+-        // Return empty subspan so check for next packet bails out
+-        return {};
+-    }
+-
++    if (!offset || offset>span.size()) [[unlikely]]
++        alf83::fault("advance",span.empty()?0:span.front(),span.size(),offset);
+ #ifdef __ANDROID__
+     ++ub2_packet_progress;
+ #endif
+@@ -543,6 +535,8 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+         if (num_commands.load(std::memory_order_acquire)) ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(ccb.data());
++        if (!alf83::valid(ccb.front(),ccb.size())) [[unlikely]]
++            alf83::fault("ccb",ccb.front(),ccb.size(),0);
+         const u32 type = header->type;
+         if (type != 3) {
+             // No other types of packets were spotted so far
+@@ -558,6 +552,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+         }
+         case PM4ItOpcode::WriteConstRam: {
+             const auto* write_const = reinterpret_cast<const PM4WriteConstRam*>(header);
++            ASSERT(alf83::fits(write_const->Offset(),write_const->Size(),cblock.constants_heap.size()));
+             memcpy(cblock.constants_heap.data() + write_const->Offset(), &write_const->data,
+                    write_const->Size());
+             break;
+@@ -568,6 +563,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+                 rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonConstRam);
+             }
+             const auto* dump_const = reinterpret_cast<const PM4DumpConstRam*>(header);
++            ASSERT(alf83::fits(dump_const->Offset(),dump_const->Size(),cblock.constants_heap.size()));
+             memcpy(dump_const->Address<void*>(),
+                    cblock.constants_heap.data() + dump_const->Offset(), dump_const->Size());
+             break;
+@@ -593,6 +589,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+                 YIELD_CE();
+                 RESUME_CE(task);
+             }
++            task.handle.destroy();
+             break;
+         }
+         default:
+@@ -641,6 +638,7 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
+         break;
+     case PM4ItOpcode::SetConfigReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
++        ASSERT(alf83::fits(Regs::ConfigRegWordOffset + set_data->reg_offset,header->type3.NumWords()-1,regs.reg_array.size()));
+         std::memcpy(&regs.reg_array[Regs::ConfigRegWordOffset + set_data->reg_offset], payload,
+                     (count - 1) * sizeof(u32));
+         mark(Regs::ConfigRegWordOffset + set_data->reg_offset, count - 1);
+@@ -648,6 +646,7 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
+     }
+     case PM4ItOpcode::SetContextReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
++        ASSERT(alf83::fits(Regs::ContextRegWordOffset + set_data->reg_offset,header->type3.NumWords()-1,regs.reg_array.size()));
+         std::memcpy(&regs.reg_array[Regs::ContextRegWordOffset + set_data->reg_offset], payload,
+                     (count - 1) * sizeof(u32));
+         mark(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
+@@ -658,6 +657,7 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
+         // The compute program range goes to the queue's cs_state, not to regs.
+         if (!(set_data->reg_offset >= 0x200 &&
+               set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4))) {
++            ASSERT(alf83::fits(Regs::ShRegWordOffset + set_data->reg_offset,header->type3.NumWords()-1,regs.reg_array.size()));
+             std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload,
+                         (count - 1) * sizeof(u32));
+             mark(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
+@@ -666,6 +666,7 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
+     }
+     case PM4ItOpcode::SetUconfigReg: {
+         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
++        ASSERT(alf83::fits(Regs::UconfigRegWordOffset + set_data->reg_offset,header->type3.NumWords()-1,regs.reg_array.size()));
+         std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload,
+                     (count - 1) * sizeof(u32));
+         mark(Regs::UconfigRegWordOffset + set_data->reg_offset, count - 1);
+@@ -845,7 +846,8 @@ void ScanDcb(std::span<const u32> dcb, int depth) {
+ } // namespace
+ 
+ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<const u32> ccb,
+-                                           u64 seq) {
++                                           u64 seq, alf83::Commands::Lease lease) {
++    (void)lease;
+     FIBER_ENTER(dcb_task_name);
+     // Top-level buffers enqueued for the draw preparation workers (nested IBs are not).
+     Vulkan::DrawPreparation* draw_prep =
+@@ -884,6 +886,8 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+         if (num_commands.load(std::memory_order_acquire)) ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(dcb.data());
++        if (!alf83::valid(dcb.front(),dcb.size())) [[unlikely]]
++            alf83::fault("dcb",dcb.front(),dcb.size(),(reinterpret_cast<uintptr_t>(header)-base_addr)/4);
+         const u32 type = header->type;
+ 
+         switch (type) {
+@@ -933,7 +937,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+             switch (opcode) {
+             case PM4ItOpcode::Nop: {
+                 const auto* nop = reinterpret_cast<const PM4CmdNop*>(header);
+-                if (nop->header.count.Value() == 0) {
++                if (count <= 1) {
+                     break;
+                 }
+ 
+@@ -1016,7 +1020,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+ 
+                     const auto nop_offset = header->type3.count;
+                     if (nop_offset == 0x0e || nop_offset == 0x0d || nop_offset == 0x0b) {
+-                        ASSERT_MSG(payload[nop_offset] == 0xc0001000,
++                        ASSERT_MSG(dcb.size() >= size_t(nop_offset)+4 && payload[nop_offset] == 0xc0001000,
+                                    "NOP hint is missing in CB setup sequence");
+                         last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
+                     } else {
+@@ -1039,7 +1043,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+ 
+                     const auto nop_offset = header->type3.count;
+                     if (nop_offset == 0x04) {
+-                        ASSERT_MSG(payload[nop_offset] == 0xc0001000,
++                        ASSERT_MSG(dcb.size() >= size_t(nop_offset)+4 && payload[nop_offset] == 0xc0001000,
+                                    "NOP hint is missing in CB setup sequence");
+                         last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
+                     }
+@@ -1047,7 +1051,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 }
+                 case ContextRegs::DbZInfo: {
+                     if (header->type3.count == 8) {
+-                        ASSERT_MSG(payload[20] == 0xc0001000,
++                        ASSERT_MSG(dcb.size() >= 24 && payload[20] == 0xc0001000,
+                                    "NOP hint is missing in DB setup sequence");
+                         last_db_extent.raw = payload[21];
+                     } else {
+@@ -1066,7 +1070,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+ 
+                 if (set_data->reg_offset >= 0x200 &&
+                     set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
+-                    ASSERT(set_size <= sizeof(ComputeProgram));
++                    ASSERT(alf83::fits((set_data->reg_offset.Value()-0x200)*4,set_size,sizeof(ComputeProgram)));
+                     auto* addr = reinterpret_cast<u32*>(&mapped_queues[GfxQueueId].cs_state) +
+                                  (set_data->reg_offset - 0x200);
+                     std::memcpy(addr, header + 2, set_size);
+@@ -1448,6 +1452,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     YIELD_GFX();
+                     RESUME_GFX(task);
+                 }
++                task.handle.destroy();
+                 break;
+             }
+             case PM4ItOpcode::IncrementDeCounter: {
+@@ -1455,7 +1460,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 break;
+             }
+             case PM4ItOpcode::WaitOnCeCounter: {
+-                while (cblock.ce_count <= cblock.de_count && !ce_task.handle.done()) {
++                while (cblock.ce_count <= cblock.de_count && ce_task.handle && !ce_task.handle.done()) {
+                     RESUME_GFX(ce_task);
+                 }
+                 break;
+@@ -1551,26 +1556,23 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+         }
+ 
+         auto* header = reinterpret_cast<const PM4Header*>(acb.data());
+-        u32 next_dw_off = header->type3.NumWords() + 1;
+-
+-        // If we have a buffered packet, use it.
+-        if (queue.tmp_dwords > 0) [[unlikely]] {
+-            header = reinterpret_cast<const PM4Header*>(queue.tmp_packet.data());
+-            next_dw_off = header->type3.NumWords() + 1 - queue.tmp_dwords;
+-            std::memcpy(queue.tmp_packet.data() + queue.tmp_dwords, acb.data(),
+-                        next_dw_off * sizeof(u32));
+-            queue.tmp_dwords = 0;
+-        }
+-
+-        // If the packet is split across ring boundary, buffer until next submission
+-        if (next_dw_off > acb.size()) [[unlikely]] {
+-            std::memcpy(queue.tmp_packet.data(), acb.data(), acb.size_bytes());
+-            queue.tmp_dwords = acb.size();
+-            if constexpr (!is_indirect) {
+-                *queue.read_addr += acb.size();
+-                *queue.read_addr %= queue.ring_size_dw;
++        const auto held=queue.tmp_dwords;
++        const auto raw=held ? queue.tmp_packet.front() : acb.front();
++        const u32 total=alf83::words(raw);
++        if (!alf83::valid(raw,total) || held>=total) [[unlikely]]
++            alf83::fault("asc",raw,acb.size(),held);
++        u32 next_dw_off=total;
++        if (held || total>acb.size()) [[unlikely]] {
++            if constexpr (is_indirect) alf83::fault("indirect",raw,acb.size(),held);
++            next_dw_off=alf83::append(queue.tmp_packet,held,acb,total);
++            if (!next_dw_off) alf83::fault("ring",raw,acb.size(),held);
++            if (held+next_dw_off<total) {
++                queue.tmp_dwords=held+next_dw_off;
++                *queue.read_addr=(*queue.read_addr+next_dw_off)%queue.ring_size_dw;
++                break;
+             }
+-            break;
++            queue.tmp_dwords=0;
++            header=reinterpret_cast<const PM4Header*>(queue.tmp_packet.data());
+         }
+ 
+         if (header->type == 2) {
+@@ -1610,6 +1612,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 YIELD_ASC(vqid);
+                 RESUME_ASC(task, vqid);
+             }
++            task.handle.destroy();
+             break;
+         }
+         case PM4ItOpcode::DmaData: {
+@@ -1645,7 +1648,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 const VAddr dst_addr = dma_data->DstAddress<VAddr>();
+                 const PM4Header* header =
+                     reinterpret_cast<const PM4Header*>(dst_addr - sizeof(PM4Header));
+-                if (dst_addr >= base_addr && dst_addr < base_addr + acb_size &&
++                if (dst_addr >= base_addr+sizeof(PM4Header) && dst_addr < base_addr + acb_size &&
+                     num_bytes == sizeof(PM4CmdDispatchIndirect::GroupDimensions) &&
+                     header->type == 3 && header->type3.opcode == PM4ItOpcode::DispatchDirect) {
+                     indirect_patches.emplace_back(header, src_addr);
+@@ -1677,11 +1680,12 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+ 
+             if (set_data->reg_offset >= 0x200 &&
+                 set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
+-                ASSERT(set_size <= sizeof(ComputeProgram));
++                ASSERT(alf83::fits((set_data->reg_offset.Value()-0x200)*4,set_size,sizeof(ComputeProgram)));
+                 auto* addr = reinterpret_cast<u32*>(&mapped_queues[vqid + 1].cs_state) +
+                              (set_data->reg_offset - 0x200);
+                 std::memcpy(addr, header + 2, set_size);
+             } else {
++                ASSERT(alf83::fits(Regs::ShRegWordOffset + set_data->reg_offset,header->type3.NumWords()-1,regs.reg_array.size()));
+                 std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
+                             header + 2, set_size);
+                 // gow3: interleaves with the graphics stream at an unpredictable point, so
+@@ -1834,46 +1838,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+     FIBER_EXIT;
+ }
+ 
+-Liverpool::CmdBuffer Liverpool::CopyCmdBuffers(std::span<const u32> dcb, std::span<const u32> ccb) {
+-    auto& queue = mapped_queues[GfxQueueId];
+-    ASSERT_MSG(queue.dcb_buffer.capacity() >= queue.dcb_buffer_offset + dcb.size(),
+-               "dcb copy buffer out of reserved space");
+-    ASSERT_MSG(queue.ccb_buffer.capacity() >= queue.ccb_buffer_offset + ccb.size(),
+-               "ccb copy buffer out of reserved space");
+-
+-    queue.dcb_buffer.resize(
+-        std::max(queue.dcb_buffer.size(), queue.dcb_buffer_offset + dcb.size()));
+-    queue.ccb_buffer.resize(
+-        std::max(queue.ccb_buffer.size(), queue.ccb_buffer_offset + ccb.size()));
+-
+-    const u32 prev_dcb_buffer_offset = queue.dcb_buffer_offset;
+-    const u32 prev_ccb_buffer_offset = queue.ccb_buffer_offset;
+-    if (!dcb.empty()) {
+-        std::memcpy(queue.dcb_buffer.data() + queue.dcb_buffer_offset, dcb.data(),
+-                    dcb.size_bytes());
+-        queue.dcb_buffer_offset += dcb.size();
+-        dcb = std::span<const u32>{queue.dcb_buffer.begin() + prev_dcb_buffer_offset,
+-                                   queue.dcb_buffer.begin() + queue.dcb_buffer_offset};
+-    }
+-
+-    if (!ccb.empty()) {
+-        std::memcpy(queue.ccb_buffer.data() + queue.ccb_buffer_offset, ccb.data(),
+-                    ccb.size_bytes());
+-        queue.ccb_buffer_offset += ccb.size();
+-        ccb = std::span<const u32>{queue.ccb_buffer.begin() + prev_ccb_buffer_offset,
+-                                   queue.ccb_buffer.begin() + queue.ccb_buffer_offset};
+-    }
+-
+-    return std::make_pair(dcb, ccb);
+-}
+-
+ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
+     auto& queue = mapped_queues[GfxQueueId];
+ 
+-    if (EmulatorSettings.IsCopyGpuBuffers()) {
+-        std::tie(dcb, ccb) = CopyCmdBuffers(dcb, ccb);
+-    }
+-
++    auto owned=EmulatorSettings.IsCopyGpuBuffers() ? commands83.copy(dcb,ccb)
++                                                  : alf83::Commands::Lease{};
+     // The copy for the draw preparation workers is made before taking the queue lock, which
+     // the GPU thread needs to pick up work.
+     auto* draw_prep = rasterizer ? &rasterizer->GetDrawPreparation() : nullptr;
+@@ -1886,7 +1855,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
+             seq = gfx_submit_seq++;
+             draw_prep->Enqueue(seq, std::move(prep_submission));
+         }
+-        auto task = ProcessGraphics(dcb, ccb, seq);
++        auto task = ProcessGraphics(dcb, ccb, seq, std::move(owned));
+         queue.submits.emplace(task.handle);
+     }
+ 
+diff --git a/gpu/shadps4/video_core/amdgpu/liverpool.h b/gpu/shadps4/video_core/amdgpu/liverpool.h
+index bfc9e9b5..0bc6b58b 100644
+--- a/gpu/shadps4/video_core/amdgpu/liverpool.h
++++ b/gpu/shadps4/video_core/amdgpu/liverpool.h
+@@ -13,6 +13,7 @@
+ #include <optional>
+ #include <semaphore>
+ #include <span>
++#include "pm4_83.h"
+ #include <thread>
+ #include <vector>
+ #include <queue>
+@@ -102,8 +103,6 @@ public:
+ 
+     void SubmitDone() noexcept {
+         std::scoped_lock lk{submit_mutex};
+-        mapped_queues[GfxQueueId].ccb_buffer_offset = 0;
+-        mapped_queues[GfxQueueId].dcb_buffer_offset = 0;
+         submit_done = true;
+         submit_cv.notify_one();
+     }
+@@ -166,20 +165,12 @@ public:
+         }
+     }
+ 
+-    void ReserveCopyBufferSpace() {
+-        GpuQueue& gfx_queue = mapped_queues[GfxQueueId];
+-        std::scoped_lock lk(gfx_queue.m_access);
+-        constexpr size_t GfxReservedSize = 2_MB >> 2;
+-        gfx_queue.ccb_buffer.reserve(GfxReservedSize);
+-        gfx_queue.dcb_buffer.reserve(GfxReservedSize);
+-    }
+-
+     inline ComputeProgram& GetCsRegs() {
+         return mapped_queues[curr_qid].cs_state;
+     }
+ 
+     struct AscQueueInfo {
+-        static constexpr size_t Pm4BufferSize = 1024;
++        static constexpr size_t Pm4BufferSize = 16384;
+         VAddr map_addr;
+         u32* read_addr;
+         u32 ring_size_dw;
+@@ -232,9 +223,8 @@ private:
+         Handle handle;
+     };
+ 
+-    using CmdBuffer = std::pair<std::span<const u32>, std::span<const u32>>;
+-    CmdBuffer CopyCmdBuffers(std::span<const u32> dcb, std::span<const u32> ccb);
+-    Task ProcessGraphics(std::span<const u32> dcb, std::span<const u32> ccb, u64 seq = NoSeq);
++    alf83::Commands commands83;
++    Task ProcessGraphics(std::span<const u32> dcb, std::span<const u32> ccb, u64 seq = NoSeq, alf83::Commands::Lease lease = {});
+     Task ProcessCeUpdate(std::span<const u32> ccb);
+     template <bool is_indirect = false>
+     Task ProcessCompute(std::span<const u32> acb, u32 vqid);
+@@ -244,10 +234,6 @@ private:
+ 
+     struct GpuQueue {
+         std::mutex m_access{};
+-        std::atomic<u32> dcb_buffer_offset;
+-        std::atomic<u32> ccb_buffer_offset;
+-        std::vector<u32> dcb_buffer;
+-        std::vector<u32> ccb_buffer;
+         std::queue<Task::Handle> submits{};
+         ComputeProgram cs_state{};
+     };
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf81.h b/gpu/shadps4/video_core/renderer_vulkan/alf81.h
+index 5fa06360..5f9668b6 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf81.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf81.h
+@@ -20,6 +20,7 @@ inline U us() {
+     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+ }
+ using Counter = std::atomic<U>;
++inline Counter excluded83{}, pending83{}, admitted83{}, replaced83{}, mismatch83{}, formatHits83{};
+ inline Counter used{}, budget{}, submitted{}, completed{}, depth{}, pressure{}, frameUs{}, targetUs{16667};
+ inline Counter hits{}, misses{}, evicted{}, created{}, reused{}, upload{}, staging{}, waits{}, waitUs{},
+                submitUs{}, submits{}, peakSubmit{}, backingSkips{}, merged{}, poolBytes{};
+@@ -59,6 +60,8 @@ inline void report(const std::uint32_t* sorted) {
+     const U cpu=U(ts.tv_sec)*1000000+ts.tv_nsec/1000;
+     const long long cpu_avg=valid && prev && cpu>=prev ? static_cast<long long>((cpu-prev)/64) : -1;
+     prev=valid ? cpu : 0;
++    std::fprintf(stderr,"ALF83_POOL excluded=%llu pending=%llu admitted=%llu replaced=%llu mismatch=%llu format_hits=%llu\n",
++        read(excluded83),read(pending83),read(admitted83),read(replaced83),read(mismatch83),read(formatHits83));
+     std::fprintf(stderr,"ALF82_TEXTURE_POOL frames=64 core=%d gpucomm_cpu_us_avg=%lld wall_p50_us=%u p95_us=%u p99_us=%u max_us=%u heap_used=%llu budget=%llu pressure=%llu depth=%llu pool_bytes=%llu hits=%llu misses=%llu evictions=%llu alloc=%llu reuse=%llu upload_mip_bytes=%llu staging_bytes=%llu submits=%llu submit_us_total=%llu submit_us_max=%llu waits=%llu wait_us_total=%llu backing_skips=%llu merged_barriers=%llu\n",
+         sched_getcpu(),cpu_avg,sorted[31],sorted[60],sorted[63],sorted[63],L(used.load()),L(budget.load()),
+         L(pressure.load()),L(depth.load()),L(poolBytes.load()),read(hits),read(misses),read(evicted),
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf82.h b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+index 931dbf5c..08bf9cc8 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf82.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "alf81.h"
+ #include <thread>
++#include <functional>
+ #include <array>
+ #include <algorithm>
+ 
+@@ -27,6 +28,7 @@ struct Options {
+     bool pacing=setting("ALF82_PACING",1,0,1);
+     bool dynamic=setting("ALF82_DYNAMIC",0,0,1);
+     bool smoothing=setting("ALF82_SMOOTH",1,0,1);
++    bool resolution=setting("ALF83_RESOLUTION",0,0,1);
+     bool relief=setting("ALF82_RELIEF",0,0,1);
+     bool low=setting("ALF82_LOW",0,0,1);
+ };
+@@ -172,6 +174,27 @@ struct Controller {
+         budgetMB.store(o.upload?o.upload:o.mode?((action>>8)&255):32);
+         warm.store(o.mode?((action>>16)&255):32);
+         ++windowId;
++        if (o.resolution) {
++            // The guest framebuffer size is baked into launch patches. Pass one
++            // recommendation per window to the launcher, never resize active attachments.
++            const unsigned period=w.period;
++            const bool late=w.p50>period*11/10 && w.p95>period*5/4;
++            const bool clear=w.p95<period*11/10 && w.p99<period*3/2 && w.pressure<2;
++            std::fprintf(stderr,"ALF83_SCALE vote=%d\n",late?-1:clear?1:0);
++        }
++        if (alf81::enabled()) {
++            static thread_local std::array<unsigned,512> history{};
++            static thread_local size_t at=0;
++            std::copy(samples.begin(),samples.end(),history.begin()+at);
++            at+=samples.size();
++            if (at==history.size()) {
++                at=0;
++                std::partial_sort(history.begin(),history.begin()+6,history.end(),std::greater<unsigned>{});
++                U worst=0;
++                for (unsigned i=0;i<6;i++) worst+=history[i];
++                if (worst) std::fprintf(stderr,"ALF83_FLIPS frames=512 slowest=6 low_fps=%.2f\n",6000000.0/worst);
++            }
++        }
+         if (alf81::enabled()) {
+             U sum=0; for(auto t:samples) sum+=t;
+             std::fprintf(stderr,"ALF82_QUEUE requested=%u effective=%u pending_before_wait=%u peak=%u ready=%llu known=%llu wait_us=%llu fence_us=%llu capacity=%u\n",
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp
+index 897cdac5..08dc154e 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/pm4_83.h"
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // gow3: speculative draw preparation on worker threads (see vk_draw_prep.h).
+ 
+@@ -39,7 +40,7 @@ void ForEachPacket(std::span<const u32> commands, Func&& func) {
+             return;
+         }
+         const size_t words = header->type3.NumWords() + 1;
+-        if (at + words > commands.size()) {
++        if (!alf83::valid(commands[at],commands.size()-at)) {
+             return;
+         }
+         func(header);
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 601d1bab..926f180b 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -90,15 +90,60 @@ static vk::FormatFeatureFlags2 FormatFeatureFlags(const vk::ImageUsageFlags usag
+     return feature_flags;
+ }
+ 
++// Device-local immutable properties only. Never cache a failure or extension chains.
++vk::ResultValue<vk::ImageFormatProperties2> ImagePool81::properties(
++    vk::PhysicalDevice physical,const vk::PhysicalDeviceImageFormatInfo2& key) {
++    if (key.pNext) return physical.getImageFormatProperties2(key);
++    const auto index=(unsigned(key.format)*17u+unsigned(key.type)*7u+
++                      unsigned(VkImageUsageFlags(key.usage))*3u+unsigned(VkImageCreateFlags(key.flags)))%formats.size();
++    auto& entry=formats[index];
++    {
++        std::scoped_lock lock{mutex};
++        const auto& a=entry.key;
++        if (entry.valid && a.format==key.format && a.type==key.type && a.flags==key.flags &&
++            a.usage==key.usage && a.tiling==key.tiling) {
++            alf81::add(alf81::formatHits83);
++            return vk::ResultValue<vk::ImageFormatProperties2>(vk::Result::eSuccess, entry.properties);
++        }
++    }
++    auto result=physical.getImageFormatProperties2(key);
++    if (result.result==vk::Result::eSuccess && !result.value.pNext) {
++        std::scoped_lock lock{mutex};
++        entry={key,result.value,true};
++    }
++    return result;
++}
++
+ void ImagePool81::recycle(UniqueImage& item, u64 tick, u64 completed) {
+     const auto& ci=item.image_ci;
+-    if (!item || !item.size_bytes || item.size_bytes>8*alf81::MiB || ci.pNext ||
+-        ci.queueFamilyIndexCount || ci.initialLayout!=vk::ImageLayout::eUndefined ||
++    const auto cap=alf82::poolCap(alf81::pressure.load(),alf81::used.load(),alf81::budget.load());
++    if (tick>completed) { alf81::add(alf81::pending83); return; }
++    if (!item || !item.size_bytes || item.size_bytes>std::min<alf81::U>(cap,8*alf81::MiB) ||
++        ci.pNext || ci.queueFamilyIndexCount || ci.initialLayout!=vk::ImageLayout::eUndefined ||
+         ci.samples!=vk::SampleCountFlagBits::e1 ||
+-        (ci.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) return;
++        (ci.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) {
++        alf81::add(alf81::excluded83);
++        return;
++    }
++    UniqueImage dropped;
+     std::scoped_lock lock{mutex};
+-    const auto cap=alf82::poolCap(alf81::pressure.load(),alf81::used.load(),alf81::budget.load());
+-    if (!retired.put(item,cap,tick,completed)) alf81::add(alf82::poolReject);
++    // Bound replacement cost to one completed allocation. Rotate stale sizes so a
++    // pool filled during a previous scene cannot reject all subsequent formats.
++    if (!retired.put(item,cap,tick,completed)) {
++        bool inserted=false;
++        for (unsigned n=0;n<retired.entries.size();++n) {
++            auto& old=retired.entries[cursor++%retired.entries.size()];
++            if (!old || retired.bytes-old.size_bytes>cap-item.size_bytes) continue;
++            retired.bytes=retired.bytes-old.size_bytes+item.size_bytes;
++            dropped=std::move(old);
++            old=std::move(item);
++            alf81::add(alf81::replaced83);
++            inserted=true;
++            break;
++        }
++        if (!inserted) { alf81::add(alf82::poolReject); return; }
++    }
++    alf81::add(alf81::admitted83);
+     alf81::poolBytes.store(retired.bytes);
+ }
+ void ImagePool81::trim(u64 limit) {
+@@ -124,6 +169,7 @@ void ImagePool81::acquire(UniqueImage& out, const vk::ImageCreateInfo& ci) {
+     });
+     alf81::poolBytes.store(retired.bytes);
+     if (hit) alf81::add(alf81::reused);
++    else alf81::add(alf81::mismatch83);
+ }
+ 
+ UniqueImage::~UniqueImage() {
+@@ -220,14 +266,16 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+         .flags = flags,
+     };
+     auto image_format_properties =
+-        instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
++        pool81 ? pool81->properties(instance.GetPhysicalDevice(),format_info) :
++            instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+     // gow3: storage usage is speculative (see ImageUsageFlags). Drivers that refuse it for a
+     // format (AMD's Windows driver for BC6H) get the image without it: creating the unsupported
+     // combination anyway loses the device a few frames later.
+     if (image_format_properties.result == vk::Result::eErrorFormatNotSupported &&
+         (usage_flags & vk::ImageUsageFlagBits::eStorage)) {
+         format_info.usage = usage_flags & ~vk::ImageUsageFlagBits::eStorage;
+-        image_format_properties = instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
++        image_format_properties = pool81 ? pool81->properties(instance.GetPhysicalDevice(),format_info) :
++            instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+         if (image_format_properties.result == vk::Result::eSuccess) {
+             usage_flags = format_info.usage;
+             format_features = FormatFeatureFlags(usage_flags);
+diff --git a/gpu/shadps4/video_core/texture_cache/image.h b/gpu/shadps4/video_core/texture_cache/image.h
+index 0adaf0e4..9e7fab38 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.h
++++ b/gpu/shadps4/video_core/texture_cache/image.h
+@@ -90,6 +90,15 @@ public:
+ struct ImagePool81 {
+     std::mutex mutex;
+     alf81::Retired<UniqueImage,32> retired;
++    unsigned cursor{};
++    struct FormatEntry {
++        vk::PhysicalDeviceImageFormatInfo2 key{};
++        vk::ImageFormatProperties2 properties{};
++        bool valid{};
++    };
++    std::array<FormatEntry,32> formats{};
++    vk::ResultValue<vk::ImageFormatProperties2> properties(vk::PhysicalDevice physical,
++        const vk::PhysicalDeviceImageFormatInfo2& key);
+     void recycle(UniqueImage& item, u64 tick, u64 completed);
+     void acquire(UniqueImage& out, const vk::ImageCreateInfo& ci);
+     void trim(u64 limit=0);
+diff --git a/gpu/shim/gow3_ub2_cpu_policy.h b/gpu/shim/gow3_ub2_cpu_policy.h
+index a8284dac..7436c7b4 100644
+--- a/gpu/shim/gow3_ub2_cpu_policy.h
++++ b/gpu/shim/gow3_ub2_cpu_policy.h
+@@ -369,14 +369,26 @@ inline void SampleThread(const char* role, unsigned* recorder_spin_us = nullptr)
+     if (!std::getenv("BB_AOT")) return;
+     static thread_local unsigned long long last_wall = 0, last_cpu = 0;
+     const auto wall = Ns(CLOCK_MONOTONIC);
++    static thread_local bool busy=true;
++    static thread_local const bool adaptive83=std::getenv("GOW3_ALF_ADAPTIVE") &&
++        !std::getenv("GOW3_ALF_CPU_MASK") && !std::strcmp(role,"GpuComm");
++    // CPU work reacts at one second, sysfs samples remain at five seconds.
++    static thread_local unsigned long long sample83=0, cpu83=0;
++    if (adaptive83 && wall && (!sample83 || wall-sample83>=1000000000ULL)) {
++        const auto active=Ns(CLOCK_THREAD_CPUTIME_ID);
++        static thread_local bool was_busy=true;
++        if (sample83 && active>=cpu83) {
++            auto next=alf80::pressure.consume(unsigned(100*(active-cpu83)/(wall-sample83)),was_busy);
++            if (next!=was_busy) AlfApplyRole(role,next);
++            was_busy=next;
++        }
++        sample83=wall;
++        cpu83=active;
++        busy=was_busy;
++    }
+     if (!wall || (last_wall && wall-last_wall < 5000000000ULL)) return;
+     AlfRespectSelectedMask(role);
+     const auto cpu = Ns(CLOCK_THREAD_CPUTIME_ID);
+-    static thread_local bool busy=true;
+-    if (last_wall && wall>last_wall && last_cpu && cpu>=last_cpu && !std::strcmp(role,"GpuComm") &&
+-        !std::getenv("GOW3_ALF_CPU_MASK") && std::getenv("GOW3_ALF_ADAPTIVE")) {
+-        busy = alf80::pressure.consume(unsigned(100*(cpu-last_cpu)/(wall-last_wall)),busy);
+-    }
+     AlfApplyRole(role,busy);
+     if (last_wall && cpu >= last_cpu) {
+         const int core = sched_getcpu();
