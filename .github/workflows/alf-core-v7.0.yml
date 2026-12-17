@@ -144,6 +144,8 @@ jobs:
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4/video_core/renderer_vulkan tools/android/hybrid/test_combat60.cpp -o /tmp/combat60
           /tmp/combat60
           python3 tools/android/v7/native.py native-source
+          g++ -std=c++20 -O2 tools/android/v7/test_hints.cpp -o /tmp/hints
+          /tmp/hints
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4 tools/android/v7/test_ring.cpp -o /tmp/ring
           /tmp/ring
           cd native-source
