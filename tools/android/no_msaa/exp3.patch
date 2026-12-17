@@ -1,0 +1,746 @@
+diff --git a/gpu/shadps4/common/serdes.h b/gpu/shadps4/common/serdes.h
+index a8152e95..5ec4d07e 100644
+--- a/gpu/shadps4/common/serdes.h
++++ b/gpu/shadps4/common/serdes.h
+@@ -8,6 +8,7 @@
+ 
+ #include <cstddef>
+ #include <vector>
++#include <utility>
+ 
+ namespace Serialization {
+ 
+@@ -57,7 +58,7 @@ struct Archive {
+     }
+ 
+     Archive() = default;
+-    explicit Archive(std::vector<u8>&& v) : container{v} {}
++    explicit Archive(std::vector<u8>&& v) : container{std::move(v)} {}
+ 
+ private:
+     u32 offset{};
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_compute_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_compute_pipeline.cpp
+index fcfc688e..b3852a79 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_compute_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_compute_pipeline.cpp
+@@ -1,3 +1,4 @@
++#include "alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -109,6 +110,8 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
+     };
+     auto [pipeline_result, pipe] =
+         instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
++    if (pipeline_result == vk::Result::eErrorDeviceLost)
++        alf81::stop("compute-pipeline",-4,alf81::submitted.load());
+     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create compute pipeline: {}",
+                vk::to_string(pipeline_result));
+     pipeline = std::move(pipe);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index a3de9723..911886a6 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -1,3 +1,4 @@
++#include "alf81.h"
+ #include "video_core/amdgpu/no_msaa.h"
+ #include "checkpoint.h"
+ #include "hints.h"
+@@ -357,7 +358,9 @@ struct PipelineCache::DriverCacheState {
+                 std::scoped_lock lock{mutex};
+                 if (!alf80::snapshot(bytes, DriverCacheFile::MaxBytes,
+                         [&](size_t* size, void* data) {
+-                            return api.vkGetPipelineCacheData(device, caches[index], size, data);
++                            const auto r = api.vkGetPipelineCacheData(device, caches[index], size, data);
++                            if (r == VK_ERROR_DEVICE_LOST) alf81::stop("cache-snapshot",-4,alf81::submitted.load());
++                            return r;
+                         }, VK_SUCCESS, VK_INCOMPLETE)) return false;
+             }
+             // Hashing and filesystem I/O do not access a Vulkan object.
+@@ -408,6 +411,7 @@ void PipelineCache::StartDriverCache() {
+         auto [result, cache] = device.createPipelineCacheUnique(info);
+         if (result == vk::Result::eSuccess) {
+             const auto merged = device.mergePipelineCaches(*pipeline_cache, *cache);
++            if (merged == vk::Result::eSuccess) cache_dirty = true;
+             if (merged != vk::Result::eSuccess) LOG_WARNING(Render_Vulkan, "Driver cache merge rejected");
+         }
+     }
+@@ -435,6 +439,12 @@ void PipelineCache::StopDriverCache() {
+     if (driver_cache) driver_cache->Stop();
+ }
+ 
++void PipelineCache::RecordBuild() {
++    cache_dirty = true;
++    // Checkpoint the first cold burst even if the game exits before the timer.
++    if (++foreground_builds == 64) CheckpointWarmCache();
++}
++
+ void PipelineCache::CheckpointWarmCache() {
+     if (!driver_cache) return;
+     driver_cache->checkpoint = true;
+@@ -558,6 +568,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+     const auto driver_info = vk::PipelineCacheCreateInfo{
+         .initialDataSize = driver_data.size(), .pInitialData = driver_data.empty() ? nullptr : driver_data.data()};
+     auto created_cache = instance.GetDevice().createPipelineCacheUnique(driver_info);
++    if (created_cache.result == vk::Result::eErrorDeviceLost)
++        alf81::stop("cache-restore",-4,0);
+     const bool restored_driver_cache =
+         created_cache.result == vk::Result::eSuccess && !driver_data.empty();
+     if (created_cache.result != vk::Result::eSuccess && !driver_data.empty()) {
+@@ -570,6 +582,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
+                vk::to_string(cache_result));
+     pipeline_cache = std::move(cache);
++    if (restored_driver_cache && driver_cache) {
++        // Don't rewrite the initial snapshot on an unchanged session.
++        cache_dirty = false;
++    }
+     // EXP2 has no speculative capture or async shader jobs. Cached SPIR-V
+     // prewarming uses the separate bounded WarmupPool.
+     if (AsyncCompilation()) {
+@@ -1027,7 +1043,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+         alf70::misses.fetch_add(1,std::memory_order_relaxed);
+         alf70::compile_us.fetch_add(unsigned(std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now()-build_start).count()),std::memory_order_relaxed);
+-        cache_dirty = true;
++        RecordBuild();
+         RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
+         ++num_new_pipelines;
+ 
+@@ -1051,6 +1067,12 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
+     }
+     const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
+     if (is_new) {
++        if (background && !EmulatorSettings.IsShaderCollect()) {
++            if (auto warm = TakeWarmCompute(compute_key)) {
++                it.value() = std::move(warm);
++                return it->second.get();
++            }
++        }
+         const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
+         LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
+         CompileTimer timer;
+@@ -1059,7 +1081,7 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
+         it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
+                                                        *pipeline_cache, compute_key, *sel.infos[0],
+                                                        sel.modules[0], sdata, false);
+-        cache_dirty = true;
++        RecordBuild();
+         RegisterPipelineData(compute_key, sdata);
+         ++num_new_pipelines;
+ 
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+index c0cb09b1..5acc752f 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -202,7 +202,10 @@ private:
+     struct WarmStage;
+     void ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data);
+     bool MergeWarmStage(WarmStage& stage);
+-    void PumpWarmUp();
++    void PumpWarmUp(bool prime = false);
++    std::unique_ptr<ComputePipeline> TakeWarmCompute(const ComputePipelineKey& key);
++    unsigned foreground_builds = 0;
++    void RecordBuild();
+     std::unique_ptr<GraphicsPipeline> TakeWarmGraphics(const GraphicsPipelineKey& key);
+     void CheckpointWarmCache();
+     std::atomic<bool> cache_dirty{true};
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index 6b954b92..69106534 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -1,3 +1,5 @@
++#include "common/hash.h"
++#include "alf81.h"
+ #include "warm_slot.h"
+ #include "hints.h"
+ #include "frame.h"
+@@ -265,12 +267,20 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
+     const bool enabled = global_key.keySize && EmulatorSettings.IsPipelineCacheEnabled();
+     const auto create = [&](vk::PipelineCache used_cache, const auto& used_info, bool restored) {
+         const auto started = std::chrono::steady_clock::now();
++        alf81::guard();
+         auto result = device.createGraphicsPipelineUnique(used_cache, used_info);
++        if (result.result == vk::Result::eErrorDeviceLost)
++            alf81::stop("graphics-pipeline",-4,alf81::submitted.load());
+         const auto ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - started)
+                                 .count());
+         extern std::atomic<u64> g_gow3_pipeline_driver_ns;
+         g_gow3_pipeline_driver_ns += ns;
++        if (ns >= 25000000ULL) {
++            std::fprintf(stderr,"ALF83_EXP3_SLOW graphics=%llx us=%llu samples=%u binary=%d result=%d\n",
++                (unsigned long long)std::hash<GraphicsPipelineKey>{}(key),
++                (unsigned long long)(ns/1000),unsigned(key.num_samples),int(restored),int(result.result));
++        }
+         if (enabled) {
+             (restored ? binary_restore_ns : binary_compile_ns) += ns;
+             ++(restored ? binary_restore_calls : binary_compile_calls);
+@@ -646,6 +656,7 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
+ 
+     spec.Deserialize(ar);
+     info.Deserialize(ar);
++    if (HashCombine(info.pgm_hash, perm_idx) != perm_hash_ar) return false;
+ 
+     // Motion vertex shaders embed session-local buffer device addresses. They must be
+     // recompiled for the current allocation, never loaded from a previous process.
+@@ -1017,6 +1028,7 @@ struct PipelineCache::WarmStage {
+     vk::Device device;
+     std::unique_ptr<Program> program;
+     Shader::StageSpecialization spec{};
++    Shader::RuntimeInfo runtime{};
+     std::optional<Shader::Gcn::FetchShaderData> fetch;
+     size_t perm_idx{};
+     vk::ShaderModule module{};
+@@ -1037,6 +1049,8 @@ struct PipelineCache::WarmStage {
+ // priority; the GPU thread merges the stages and publishes the pipelines a few at a time.
+ struct PipelineCache::BackgroundWarmup {
+     using Slot = alfms::WarmSlot<GraphicsPipeline>;
++    using ComputeSlot = alfms::WarmSlot<ComputePipeline>;
++    tsl::robin_map<ComputePipelineKey, std::shared_ptr<ComputeSlot>> compute_jobs;
+     // GPU thread owns the index. Workers hold individual slots only.
+     tsl::robin_map<GraphicsPipelineKey, std::shared_ptr<Slot>> inflight;
+     WarmupInbox<std::shared_ptr<WarmStage>> ready;
+@@ -1054,7 +1068,7 @@ struct PipelineCache::BackgroundWarmup {
+         GraphicsPipelineKey graphics_key{};
+         ComputePipelineKey compute_key{};
+         std::shared_ptr<Slot> graphics;
+-        std::unique_ptr<ComputePipeline> compute;
++        std::shared_ptr<ComputeSlot> compute;
+     };
+ 
+     std::unordered_map<u64, std::shared_ptr<WarmStage>> stages; ///< read job only
+@@ -1107,6 +1121,18 @@ bool PipelineCache::StartBackgroundWarmUp() {
+         return true;
+     });
+     std::printf("Pipeline warm-up: loading in the background (%u threads)\n", warm.threads);
++    // Previously no pipeline could start before the first draw or dispatch.
++    // Give cached stages a bounded head start without waiting for a full rebuild.
++    if (warm.prioritize) {
++        using namespace std::chrono_literals;
++        const auto deadline = std::chrono::steady_clock::now() + 96ms;
++        while (!warm.finished && warm.loaded < 32 && std::chrono::steady_clock::now() < deadline) {
++            PumpWarmUp(true);
++            if (!warm.finished) std::this_thread::sleep_for(1ms);
++        }
++        std::printf("ALF83_EXP3_PRIME entries=%u submitted=%u published=%u modules=%u\n",
++                    warm.entries.load(), warm.submitted.load(), warm.loaded, warm.modules.load());
++    }
+     return true;
+ }
+ 
+@@ -1135,6 +1161,14 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
+     } else {
+         entry.graphics_key.Deserialize(ar);
+         entry.sdata.Deserialize(ar);
++        const auto& ms = entry.sdata.multisampling;
++        // Never dereference a process-local pointer from a persisted pipeline.
++        if (ms.pSampleMask || ms.pNext ||
++            (entry.graphics_key.num_samples == 1 &&
++             ms.rasterizationSamples != vk::SampleCountFlagBits::e1)) {
++            LOG_WARNING(Render_Vulkan, "Invalid warm pipeline sample state; rebuilding on demand");
++            return skip();
++        }
+         for (u32 i = 0; i < MaxShaderStages; ++i) {
+             hashes[i] = entry.graphics_key.stage_hashes[i];
+         }
+@@ -1158,13 +1192,14 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
+             if (!meta_blob.empty()) {
+                 Serialization::Archive meta_ar{std::move(meta_blob)};
+                 if (LoadShaderMeta(meta_ar, stage->program->info, stage->fetch, stage->spec,
+-                                   stage->perm_idx)) {
++                                   stage->perm_idx) &&
++                    HashCombine(stage->program->info.pgm_hash,stage->perm_idx) == hashes[i]) {
+                     std::vector<u32> spv;
+                     db.Load(Storage::BlobType::ShaderBinary,
+                             fmt::format("{:#018x}_{}", stage->program->info.pgm_hash,
+                                         stage->perm_idx),
+                             spv);
+-                    if (!spv.empty()) {
++                    if (spv.size() >= 5 && spv.front() == 0x07230203u) {
+                         const auto module_started = std::chrono::steady_clock::now();
+                         stage->module = CompileSPV(spv, stage->device);
+                         module_time = ElapsedNs(module_started);
+@@ -1175,6 +1210,7 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
+             }
+             warm.shader_io_ns += ElapsedNs(io_started) - module_time;
+             if (stage->module) {
++                stage->runtime = stage->spec.runtime_info;
+                 warm.ready.Push(stage);
+             } else {
+                 stage->merged = true; // unusable: info stays null
+@@ -1240,14 +1276,25 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::TakeWarmGraphics(const Graphics
+     return result;
+ }
+ 
+-void PipelineCache::PumpWarmUp() {
++std::unique_ptr<ComputePipeline> PipelineCache::TakeWarmCompute(const ComputePipelineKey& key) {
++    auto& warm = *background;
++    if (warm.finished) return {};
++    auto it = warm.compute_jobs.find(key);
++    if (it == warm.compute_jobs.end()) return {};
++    auto result = it->second->take();
++    warm.joined += bool(result);
++    warm.takeover += !result;
++    return result;
++}
++
++void PipelineCache::PumpWarmUp(bool prime) {
+     if (!background || background->finished) {
+         return;
+     }
+     auto& warm = *background;
+     // Bound steady_clock calls when thousands of draws reuse the same pipelines.
+     static thread_local unsigned poll = 0;
+-    if ((poll++ & 15u) != 0) return;
++    if (!prime && (poll++ & 15u) != 0) return;
+     using namespace std::chrono_literals;
+     const auto pump_started = std::chrono::steady_clock::now();
+     if (warm.last_pump.time_since_epoch().count()) {
+@@ -1271,7 +1318,9 @@ void PipelineCache::PumpWarmUp() {
+             if (auto pipeline = built.graphics->take())
+                 kept = PublishFirst(graphics_pipelines, built.graphics_key, std::move(pipeline));
+         } else {
+-            kept = PublishFirst(compute_pipelines, built.compute_key, std::move(built.compute));
++            warm.compute_jobs.erase(built.compute_key);
++            if (auto pipeline = built.compute->take())
++                kept = PublishFirst(compute_pipelines, built.compute_key, std::move(pipeline));
+         }
+         warm.loaded += kept;
+         warm.done.fetch_add(1, std::memory_order_relaxed);
+@@ -1279,7 +1328,7 @@ void PipelineCache::PumpWarmUp() {
+ 
+     const auto now = std::chrono::steady_clock::now();
+     warm.published.clear();
+-    if (now - warm.last_batch < 4ms) {
++    if (now - warm.last_batch < (prime ? 1ms : 4ms)) {
+         return;
+     }
+     warm.last_batch = now;
+@@ -1287,8 +1336,8 @@ void PipelineCache::PumpWarmUp() {
+     const u32 done = warm.done + warm.pool->failed;
+     Gow3Overlay::SetBackgroundLoading(done, std::max(warm.total.load(), done));
+ 
+-    static const std::array<Shader::RuntimeInfo, MaxShaderStages> no_runtime_infos{};
+-    const unsigned limit = alf70::batch.load(std::memory_order_relaxed);
++
++    unsigned limit = alf70::batch.load(std::memory_order_relaxed);
+     const auto completed=warm.completed.load();
+     const auto submitted=warm.submitted.load();
+     const auto outstanding=submitted>completed ? submitted-completed : 0;
+@@ -1300,6 +1349,7 @@ void PipelineCache::PumpWarmUp() {
+     }
+     warm.early.clear();
+     if (outstanding>=limit*2) return;
++    limit = std::min(limit,limit*2-outstanding);
+     warm.combat.Append(warm.staging,limit*3/4);
+     warm.effects.Append(warm.staging,limit*3/4-warm.staging.size());
+     warm.read.Append(warm.staging,limit-warm.staging.size());
+@@ -1315,6 +1365,7 @@ void PipelineCache::PumpWarmUp() {
+         std::array<const Shader::Info*, MaxShaderStages> infos{};
+         std::array<vk::ShaderModule, MaxShaderStages> modules{};
+         std::optional<Shader::Gcn::FetchShaderData> fetch;
++        std::array<Shader::RuntimeInfo, MaxShaderStages> loaded_runtime{};
+         bool usable = true;
+         {
+             std::unique_lock lock{programs_mutex};
+@@ -1328,6 +1379,7 @@ void PipelineCache::PumpWarmUp() {
+                 }
+                 usable = stage.info != nullptr;
+                 infos[i] = stage.info;
++                loaded_runtime[i] = stage.runtime;
+                 modules[i] = stage.result;
+                 fetch = stage.fetch; // the blocking load keeps the last stage's too
+             }
+@@ -1337,7 +1389,16 @@ void PipelineCache::PumpWarmUp() {
+             continue;
+         }
+         std::shared_ptr<BackgroundWarmup::Slot> slot;
+-        if (!entry.compute) {
++        std::shared_ptr<BackgroundWarmup::ComputeSlot> cs;
++        if (entry.compute) {
++            auto [it, inserted] = warm.compute_jobs.try_emplace(entry.compute_key);
++            if (!inserted) {
++                ++warm.duplicates;
++                ++warm.done;
++                continue;
++            }
++            cs = it.value() = std::make_shared<BackgroundWarmup::ComputeSlot>();
++        } else {
+             auto [it, inserted] = warm.inflight.try_emplace(entry.graphics_key);
+             if (!inserted) {
+                 ++warm.duplicates;
+@@ -1347,9 +1408,9 @@ void PipelineCache::PumpWarmUp() {
+             slot = it.value() = std::make_shared<BackgroundWarmup::Slot>();
+         }
+         ++warm.submitted;
+-        warm.pool->Push([this, &warm, slot, queued = std::chrono::steady_clock::now(),
++        warm.pool->Push([this, &warm, slot, cs, queued = std::chrono::steady_clock::now(),
+                           compute = entry.compute, graphics_key = entry.graphics_key,
+-                         compute_key = entry.compute_key, sdata = entry.sdata, infos, modules,
++                         compute_key = entry.compute_key, sdata = std::move(entry.sdata), infos, modules, loaded_runtime,
+                          fetch]() mutable {
+             const auto build_started = std::chrono::steady_clock::now();
+             warm.build_queue_ns += ElapsedNs(queued);
+@@ -1357,15 +1418,18 @@ void PipelineCache::PumpWarmUp() {
+             BackgroundWarmup::Built built{graphics_key, compute_key};
+             if (compute) {
+                 ComputePipeline::SerializationSupport compute_data{};
+-                built.compute = std::make_unique<ComputePipeline>(
+-                    instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
+-                    *infos[0], modules[0], compute_data, true);
++                built.compute = cs;
++                cs->build([&] {
++                    return std::make_unique<ComputePipeline>(
++                        instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
++                        *infos[0], modules[0], compute_data, true);
++                });
+             } else {
+                 built.graphics = slot;
+                 slot->build([&] {
+                     return std::make_unique<GraphicsPipeline>(
+                         instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
+-                        no_runtime_infos, fetch, modules, sdata, true);
++                        loaded_runtime, fetch, modules, sdata, true);
+                 });
+             }
+             cache_dirty = true;
+@@ -1418,7 +1482,8 @@ void PipelineCache::PumpWarmUp() {
+     // The idle threads stay parked (StopWarmUp).
+     warm.finished = true;
+     warm.inflight.clear();
+-    std::printf("ALF83_EXP2_WARM joined=%u takeover=%u duplicates=%u early_stages=%u\n",
++    warm.compute_jobs.clear();
++    std::printf("ALF83_EXP3_WARM joined=%u takeover=%u duplicates=%u early_stages=%u\n",
+                 warm.joined, warm.takeover, warm.duplicates, warm.premerged);
+     CheckpointWarmCache();
+     Gow3Overlay::SetBackgroundLoading(0, 0);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+index 818380fb..d2ddf716 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp
+@@ -708,6 +708,9 @@ void Presenter::PresentLoadingFrame() {
+     SubmitInfo info{};
+     AddImageAcquiredWait(info, swapchain.GetImageAcquiredSemaphore());
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
++#ifdef __ANDROID__
++    swapchain.TrackPresent(present_scheduler.GetWorkSemaphore(), present_scheduler.CurrentTick());
++#endif
+     present_scheduler.Flush(info);
+     {
+         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+@@ -909,6 +912,9 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
+     info.AddWait(frame->ready_semaphore, frame->ready_tick);
+     info.AddSignal(swapchain.GetPresentReadySemaphore());
+     info.AddSignal(frame->present_done);
++#ifdef __ANDROID__
++    swapchain.TrackPresent(scheduler.GetWorkSemaphore(), scheduler.CurrentTick());
++#endif
+     scheduler.Flush(info);
+     // Flush submitted the present-ready signal synchronously; no GPU completion wait.
+ 
+@@ -1131,6 +1137,9 @@ bool Presenter::PresentWithLsfg(Frame* frame) {
+         if (output.done) {
+             info.AddSignal(output.done);
+         }
++#ifdef __ANDROID__
++        swapchain.TrackPresent(scheduler.GetWorkSemaphore(), scheduler.CurrentTick());
++#endif
+         scheduler.Flush(info);
+         lsfg->OutputSubmitted(u32(i), scheduler.CurrentTick());
+         {
+@@ -1275,6 +1284,9 @@ bool Presenter::PresentWithLsfg(Frame* frame) {
+     ASSERT_MSG(reset_result == vk::Result::eSuccess,
+                    "Unexpected reset of LSFG present fence: {}", vk::to_string(reset_result));
+         info.AddSignal(frame->present_done);
++#ifdef __ANDROID__
++        swapchain.TrackPresent(scheduler.GetWorkSemaphore(), scheduler.CurrentTick());
++#endif
+         scheduler.Flush(info);
+         // Preserve Daedalus Bionic sync-fd submission semantics; no CPU-side
+         // completion wait here (unlike upstream's older path).
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
+index af7e86a3..bcf884fe 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_resource_pool.cpp
+@@ -28,24 +28,20 @@ std::size_t ResourcePool::CommitResource() {
+         return std::nullopt;
+     };
+ 
+-    // Try to find a free resource from the hinted position to the end.
+-    auto found = search(hint_iterator, ticks.size());
+-    if (!found) {
+-        // Refresh semaphore to query updated results
++    // Search both halves against the same completed tick before a Turnip query.
++    const auto scan = [&]() {
++        auto slot = search(hint_iterator, ticks.size());
++        return slot ? slot : search(0, hint_iterator);
++    };
++    auto found = scan();
++    if (!found && !ticks.empty()) {
+         work_semaphore->Refresh();
+         gpu_tick = work_semaphore->KnownGpuTick();
+-        found = search(hint_iterator, ticks.size());
++        found = scan();
+     }
+     if (!found) {
+-        // Search from beginning to the hinted position.
+-        found = search(0, hint_iterator);
+-        if (!found) {
+-            // Both searches failed, the pool is full; handle it.
+-            const std::size_t free_resource = ManageOverflow();
+-
+-            ticks[free_resource] = work_semaphore->CurrentTick();
+-            found = free_resource;
+-        }
++        found = ManageOverflow();
++        ticks[*found] = work_semaphore->CurrentTick();
+     }
+ 
+     // Free iterator is hinted to the resource after the one that's been commited.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index 02f7c4ea..5f7cc812 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -1,3 +1,4 @@
++#include "exp3.h"
+ #include "video_core/amdgpu/no_msaa.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+@@ -613,13 +614,35 @@ void Runtime::CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
+ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
+                            const VideoCore::SubresourceRange& src_range,
+                            const VideoCore::SubresourceRange& dst_range) {
+-    if (src==dst && src_range.base.layer==dst_range.base.layer &&
+-        src_range.base.level==dst_range.base.level &&
+-        src->backing->image.image_ci.samples==vk::SampleCountFlagBits::e1) {
+-        BeforeImageAccess();
+-        alf81::add(alf81::backingSkips);
+-        return; // Vulkan forbids an overlapping self-copy
++    BeforeImageAccess();
++    const auto& si = src->backing->image.image_ci;
++    const auto& di = dst->backing->image.image_ci;
++    const auto sl = src_range.base.layer, dl = dst_range.base.layer;
++    const auto sm = src_range.base.level, dm = dst_range.base.level;
++    const u32 count = std::min(alfms::layers(sl,src_range.extent.layers,si.arrayLayers),
++                               alfms::layers(dl,dst_range.extent.layers,di.arrayLayers));
++    if (!count || sm>=si.mipLevels || dm>=di.mipLevels)
++        alf81::stop("resolve-range",0,scheduler.CurrentTick());
++    if (src == dst) {
++        if (si.samples != vk::SampleCountFlagBits::e1)
++            alf81::stop("resolve-self-ms",0,scheduler.CurrentTick());
++        if (sm==dm && sl==dl) {
++            alf81::add(alf81::backingSkips);
++            return;
++        }
++        if (sm==dm && alfms::overlaps(sl,dl,count)) {
++            // Each command must have disjoint subresources. Preserve unread layers.
++            for (u32 i=0; i<count; ++i) {
++                const auto index = alfms::copyIndex(sl,dl,count,i);
++                ResolveImage(src,dst,{{sm,sl+index},{1,1}},{{dm,dl+index},{1,1}});
++            }
++            return;
++        }
+     }
++    const VideoCore::SubresourceRange read_range{{sm,sl},{1,count}};
++    const VideoCore::SubresourceRange write_range{{dm,dl},{1,count}};
++    const auto width = std::min(alfms::mip(si.extent.width,sm),alfms::mip(di.extent.width,dm));
++    const auto height = std::min(alfms::mip(si.extent.height,sm),alfms::mip(di.extent.height,dm));
+     SetBackingSamples(dst, 1, false);
+     scheduler.EndRendering();
+ 
+@@ -631,31 +654,31 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
+         needs_resolve ? vk::PipelineStageFlagBits2::eResolve : vk::PipelineStageFlagBits2::eCopy;
+ 
+     bool needs_flush = Transit(src, vk::ImageLayout::eTransferSrcOptimal, dst_stage,
+-                               vk::AccessFlagBits2::eTransferRead);
++                               vk::AccessFlagBits2::eTransferRead, read_range);
+     needs_flush |= Transit(dst, vk::ImageLayout::eTransferDstOptimal, dst_stage,
+-                           vk::AccessFlagBits2::eTransferWrite);
++                           vk::AccessFlagBits2::eTransferWrite, write_range);
+     if (needs_flush) {
+         FlushBarriers();
+     }
+ 
+-    const auto [src_layers, dst_layers] = SanitizeCopyLayers(src->info, dst->info, 1);
++
+     if (!needs_resolve) {
+         const vk::ImageCopy region = {
+             .srcSubresource{
+                 .aspectMask = vk::ImageAspectFlagBits::eColor,
+-                .mipLevel = 0,
++                .mipLevel = src_range.base.level,
+                 .baseArrayLayer = src_range.base.layer,
+-                .layerCount = src_layers,
++                .layerCount = count,
+             },
+             .srcOffset = {0, 0, 0},
+             .dstSubresource{
+                 .aspectMask = vk::ImageAspectFlagBits::eColor,
+-                .mipLevel = 0,
++                .mipLevel = dst_range.base.level,
+                 .baseArrayLayer = dst_range.base.layer,
+-                .layerCount = dst_layers,
++                .layerCount = count,
+             },
+             .dstOffset = {0, 0, 0},
+-            .extent = {src->info.size.width, src->info.size.height, 1},
++            .extent = {width, height, 1},
+         };
+         scheduler.RecordPreservingGraphicsBindings([src_image = src->GetImage(), dst_image = dst->GetImage(),
+                           region](vk::CommandBuffer cmdbuf) {
+@@ -666,19 +689,19 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
+         const vk::ImageResolve region = {
+             .srcSubresource{
+                 .aspectMask = vk::ImageAspectFlagBits::eColor,
+-                .mipLevel = 0,
++                .mipLevel = src_range.base.level,
+                 .baseArrayLayer = src_range.base.layer,
+-                .layerCount = src_layers,
++                .layerCount = count,
+             },
+             .srcOffset = {0, 0, 0},
+             .dstSubresource{
+                 .aspectMask = vk::ImageAspectFlagBits::eColor,
+-                .mipLevel = 0,
++                .mipLevel = dst_range.base.level,
+                 .baseArrayLayer = dst_range.base.layer,
+-                .layerCount = dst_layers,
++                .layerCount = count,
+             },
+             .dstOffset = {0, 0, 0},
+-            .extent = {src->info.size.width, src->info.size.height, 1},
++            .extent = {width, height, 1},
+         };
+         scheduler.RecordPreservingGraphicsBindings([src_image = src->GetImage(), dst_image = dst->GetImage(),
+                           region](vk::CommandBuffer cmdbuf) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 2686b47d..367993c2 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -625,6 +625,18 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     phase(5);
+     alf81::guard();
+     const auto t81 = alf81::us();
++    // Serialized by submit_mutex. Capture only CPU-side data for postmortem use.
++    struct SubmitTrace {
++        void* scheduler;
++        u64 tick, known, wait0, wait1;
++        unsigned waits, signals, fence;
++    };
++    static SubmitTrace history[8]{};
++    static unsigned cursor{};
++    history[cursor++ % 8] = {this, signal_value, work_semaphore.KnownGpuTick(),
++        info.num_wait_semas ? info.wait_ticks[0] : 0,
++        info.num_wait_semas > 1 ? info.wait_ticks[1] : 0,
++        info.num_wait_semas, info.num_signal_semas, unsigned(bool(info.fence))};
+     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
+     const auto elapsed81 = alf81::us()-t81;
+     latency81 = std::max(elapsed81,latency81*7/8);
+@@ -643,6 +655,13 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     }
+     phase(6);
+     if (submit_result != vk::Result::eSuccess) {
++        for (unsigned i=0;i<8;++i) {
++            const auto& h = history[(cursor+i)%8];
++            if (h.scheduler) std::fprintf(stderr,
++                "ALF83_EXP3_SUBMIT scheduler=%p tick=%llu known=%llu waits=%u values=%llu,%llu signals=%u fence=%u\n",
++                h.scheduler,alf82::L(h.tick),alf82::L(h.known),h.waits,
++                alf82::L(h.wait0),alf82::L(h.wait1),h.signals,h.fence);
++        }
+         // Log only CPU-side state. Do not query or reuse a failed Vulkan device.
+         std::fprintf(stderr,
+                      "ALF_V55_SUBMIT_FAILURE result=%d tick=%llu bounded=%d limit=%llu waits=%u signals=%u\n",
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_shader_util.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_shader_util.cpp
+index 7164b153..f9ac9bec 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_shader_util.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_shader_util.cpp
+@@ -1,3 +1,4 @@
++#include "alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -104,6 +105,7 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
+     };
+ 
+     auto [module_result, module] = device.createShaderModule(shader_info);
++    if (module_result == vk::Result::eErrorDeviceLost) alf81::stop("shader-module",-4,alf81::submitted.load());
+ #ifdef __ANDROID__
+     if(changed && refined && !prior_words.empty() &&
+        (module_result!=vk::Result::eSuccess || !module)) {
+@@ -115,6 +117,7 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
+         shader_info.pCode=submitted.data();
+         const auto fallback=device.createShaderModule(shader_info);
+         module_result=fallback.result;
++        if (module_result == vk::Result::eErrorDeviceLost) alf81::stop("shader-module",-4,alf81::submitted.load());
+         module=fallback.value;
+         refined=false;
+         std::printf("UB2_SHADER_EXACT fallback=previous_exact digest=%016llx\n",
+@@ -126,6 +129,7 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
+         shader_info.pCode=code.data();
+         const auto fallback=device.createShaderModule(shader_info);
+         module_result=fallback.result;
++        if (module_result == vk::Result::eErrorDeviceLost) alf81::stop("shader-module",-4,alf81::submitted.load());
+         module=fallback.value;
+         changed=false;
+         std::printf("UB2_SHADER_EXACT fallback=original digest=%016llx\n",
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+index ce497a65..2cbb9ff3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.cpp
+@@ -4,6 +4,7 @@
+ // gow3: see vk_swapchain_ahb.h.
+ #ifdef __ANDROID__
+ #include <android/hardware_buffer.h>
++#include "vk_semaphore.h"
+ #include <poll.h>
+ #include <unistd.h>
+ #include <algorithm>
+@@ -365,6 +366,9 @@ bool Swapchain::AcquireNextImage() {
+     image_index = free_queue.front();
+     free_queue.pop_front();
+     if (buffers[image_index].at_display) alf81::stop("ahb-reuse",0,frame_counter);
++    // An app release can be sent before the GPU consumed the old temporary
++    // import (dropped frame). Retire only this buffer before replacing its payload.
++    buffers[image_index].last_present.retire();
+     ImportAcquire(image_index);
+     return !needs_recreation;
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+index 165a2871..b498a93f 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_swapchain_ahb.h
+@@ -21,6 +21,7 @@
+ #pragma once
+ 
+ #ifdef __ANDROID__
++#include "exp3.h"
+ #include <deque>
+ #include <vector>
+ #include "gow3_present_client.h"
+@@ -36,6 +37,7 @@ class WindowSDL;
+ namespace Vulkan {
+ 
+ class Instance;
++class Semaphore;
+ 
+ class Swapchain {
+ public:
+@@ -73,6 +75,9 @@ public:
+     }
+ 
+     // No HDR through AHardwareBuffers (RGBA8 only).
++    void TrackPresent(Semaphore* owner, u64 tick) {
++        buffers[image_index].last_present.submitted(owner, tick);
++    }
+     bool HasHDR() const { return false; }
+     void SetHDR(bool) {}
+     void UpdateVsync();
+@@ -95,6 +100,7 @@ private:
+         vk::Image image{};
+         vk::DeviceMemory memory{};
+         vk::ImageView view{};
++        alfms::PresentUse<Semaphore> last_present{};
+         bool at_display{};
+         int release_fd{-1}; ///< the app's release fence of the last frame, until it is waited on
+         bool acquire_imported{false}; ///< release_fd was imported into image_acquired[index]

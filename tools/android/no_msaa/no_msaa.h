@@ -21,7 +21,7 @@ inline unsigned mode() {
     return m;
 }
 inline const char* cache() {
-    return mode()==2?"nomsa-exp2":"guest-exp2";
+    return mode()==2?"nomsa-exp3":"guest-exp3";
 }
 inline bool convert(unsigned n) { return n==2 && mode()==2; }
 inline unsigned effective(unsigned n) { return n==1 ? 1 : (convert(n)?1:n); }

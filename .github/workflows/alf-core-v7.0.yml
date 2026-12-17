@@ -1,4 +1,4 @@
-name: ALF 8.3 NoMSAA EXP2
+name: ALF 8.3 NoMSAA EXP3
 on:
   push:
     branches: [alf-8.3-no-msaa-experimental]
@@ -176,10 +176,10 @@ jobs:
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
-          s = s.replace('applicationId = "com.gow3.android.bionic.ub2"', 'applicationId = "com.gow3.android.bionic.nomsa83exp2"')
-          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.3"').replace('versionCode = 2010839', 'versionCode = 8030002')
+          s = s.replace('applicationId = "com.gow3.android.bionic.ub2"', 'applicationId = "com.gow3.android.bionic.nomsa83exp3"')
+          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.3"').replace('versionCode = 2010839', 'versionCode = 8030003')
           s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF 8.3 NoMSAA EXP2"')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF 8.3 NoMSAA EXP3"')
           p.write_text(s)
           PY
       - name: Resolve Gradle plugins before native build
@@ -319,31 +319,31 @@ jobs:
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep $((attempt * 20))
           done
-      - name: Sign isolated EXP2 package
+      - name: Sign isolated EXP3 package
         run: |
           set -euo pipefail
-          key="$RUNNER_TEMP/nomsa-exp2.p12"
+          key="$RUNNER_TEMP/nomsa-exp3.p12"
           trap 'rm -f "$key"' EXIT
           mkdir -p out/aot
           export EXP_PASS="$(openssl rand -hex 24)"
-          keytool -genkeypair -keystore "$key" -alias exp2 -storepass:env EXP_PASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ALF 8.3 NoMSAA EXP2"
-          cert="$(keytool -exportcert -keystore "$key" -alias exp2 -storepass:env EXP_PASS | sha256sum | cut -d' ' -f1)"
+          keytool -genkeypair -keystore "$key" -alias exp3 -storepass:env EXP_PASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ALF 8.3 NoMSAA EXP3"
+          cert="$(keytool -exportcert -keystore "$key" -alias exp3 -storepass:env EXP_PASS | sha256sum | cut -d' ' -f1)"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
-          apk=out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk
-          "$bt/apksigner" sign --ks "$key" --ks-key-alias exp2 --ks-pass env:EXP_PASS --out "$apk" out/aot/aligned.apk
+          apk=out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk
+          "$bt/apksigner" sign --ks "$key" --ks-key-alias exp3 --ks-pass env:EXP_PASS --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee /tmp/alf83-verify
           grep -F "Signer #1 certificate SHA-256 digest: $cert" /tmp/alf83-verify
           "$bt/aapt" dump badging "$apk" > /tmp/alf83-badging
-          grep -F "package: name='com.gow3.android.bionic.nomsa83exp2' versionCode='8030002' versionName='8.3'" /tmp/alf83-badging
+          grep -F "package: name='com.gow3.android.bionic.nomsa83exp3' versionCode='8030003' versionName='8.3'" /tmp/alf83-badging
           # The source APK was checked against upstream's identity before staging.
           # Keep all payload checks and enforce the new identity on the signed output.
           python3 - <<'PY'
           from pathlib import Path
           src = Path("upstream/tools/android/bionic/validate_apk.py")
-          validator = src.read_text().replace("package = 'com.gow3.android.bionic.ub2'", "package = 'com.gow3.android.bionic.nomsa83exp2'")
+          validator = src.read_text().replace("package = 'com.gow3.android.bionic.ub2'", "package = 'com.gow3.android.bionic.nomsa83exp3'")
           for old, new in [("version = '3.0.0 - Bionic'", "version = '8.3'"),
-                           ("versionCode='2010839'", "versionCode='8030002'")]:
+                           ("versionCode='2010839'", "versionCode='8030003'")]:
               if validator.count(old) != 1:
                   raise RuntimeError(f"Unexpected upstream APK identity check {old}")
               validator = validator.replace(old, new)
@@ -355,13 +355,13 @@ jobs:
           else
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
           fi
-          (cd out/aot && sha256sum GOW-Port-ALF-8.3-NoMSAA-EXP2.apk > GOW-Port-ALF-8.3-NoMSAA-EXP2.apk.sha256)
+          (cd out/aot && sha256sum GOW-Port-ALF-8.3-NoMSAA-EXP3.apk > GOW-Port-ALF-8.3-NoMSAA-EXP3.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GOW-Port-ALF-8.3-NoMSAA-EXP2
+          name: GOW-Port-ALF-8.3-NoMSAA-EXP3
           path: |
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk.sha256
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk.sha256
       - name: Publish signed APK directly to GitHub Releases
         if: success() && github.ref == 'refs/heads/alf-8.3-no-msaa-experimental'
         env:
@@ -369,13 +369,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="alf-v8.3-no-msaa-exp2"
+          tag="alf-v8.3-no-msaa-exp3"
           gh release create "$tag" \
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk \
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk.sha256 \
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk \
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "GOW Port ALF 8.3 NoMSAA EXP2" \
+            --title "GOW Port ALF 8.3 NoMSAA EXP3" \
             --notes "Isolated ARM64 experiment. Original, Safe and Extreme are selectable in Rendering. Extreme is the default. Separate test certificate. No Adreno gameplay validation yet." \
             --prerelease --latest=false
-          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-8.3-NoMSAA-EXP2.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-8.3-NoMSAA-EXP3.apk" >> "$GITHUB_STEP_SUMMARY"
