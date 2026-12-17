@@ -26,7 +26,7 @@ edit(q,'for (const auto& entry : entries) {','for (unsigned i=0; i<count; ++i) {
 edit(q,'for (auto& entry : entries) {','for (unsigned i=0; i<count; ++i) {\n            auto& entry = at(i);',2)
 edit(q,'entries.push_back({address, size, tick, std::move(payload)});',
      '''if (count >= slots.size()) std::abort();
-        slots[(head+count)%64].emplace(Entry{address, size, tick, std::move(payload)});
+        slots[(head+count)%64].emplace(address, size, tick, std::move(payload));
         ++count;''')
 edit(q,'for (auto it = entries.rbegin(); it != entries.rend(); ++it) {',
      'for (unsigned i=count; i>0; --i) {\n            const auto* it = &at(i-1);')
@@ -175,3 +175,30 @@ edit(serial,'    if (now - warm.last_batch < 4ms) {',
      '    warm.published.clear();\n    if (now - warm.last_batch < 4ms) {')
 edit(serial,'    if (now - warm.last_report >= 1s) {',
      '    warm.staging.clear();\n    if (now - warm.last_report >= 1s) {')
+
+# Record only stage specialization IDs during input windows. No file IO during draws.
+shutil.copyfile(here/'hints.h',vk/'hints.h')
+for path in (raster,cache,serial):
+    path.write_text('#include "hints.h"\n'+path.read_text())
+combat=vk/'combat60.h'
+combat.write_text('#include "hints.h"\n'+combat.read_text())
+edit(combat,'    if (primed) window.push(f,event);',
+     '''    if (primed) {
+        window.push(f,event);
+        alf70::hints.attack.store(window.left>=Window::N,std::memory_order_relaxed);
+    }''')
+anchor='        const auto* fragment=pipeline->GetStages()[u32(Shader::SwStage::Fragment)];'
+edit(raster,anchor,anchor+'''
+        if (pipeline->GetGraphicsKey().blend_controls[0].enable)
+            alf70::hints.note(pipeline->GetGraphicsKey().stage_hashes[u32(Shader::SwStage::Fragment)]);''',2)
+edit(cache,'PipelineCache::~PipelineCache() {','PipelineCache::~PipelineCache() {\n    alf70::hints.save();')
+edit(serial,'WarmupInbox<Entry> read, effects;', 'WarmupInbox<Entry> read, effects, combat;')
+edit(serial,'    if (warm.prioritize && !entry.compute && entry.graphics_key.blend_controls[0].enable)',
+     '''    if (warm.prioritize && !entry.compute &&
+        alf70::hints.match(entry.graphics_key.stage_hashes[u32(Shader::SwStage::Fragment)]))
+        warm.combat.Push(std::move(entry));
+    else if (warm.prioritize && !entry.compute && entry.graphics_key.blend_controls[0].enable)''')
+edit(serial,'    warm.effects.Append(warm.staging,limit*3/4);',
+     '''    warm.combat.Append(warm.staging,limit*3/4);
+    warm.effects.Append(warm.staging,limit*3/4-warm.staging.size());''')
+edit(serial,'warm.reading || !warm.effects.Empty()', 'warm.reading || !warm.combat.Empty() || !warm.effects.Empty()')
