@@ -90,13 +90,14 @@ inline void record(uint64_t ns, bool flush, bool deferred, bool stale) {
     // First actual demand wait proves the ABI before the first full window.
     static thread_local bool first = true;
     if (!first && count < 256) return;
-    const auto reference = alf58::cpp_stats(samples);
-    auto stats = reference;
+    // Cross-check the ABI once per thread. A mismatch disables FFI for this thread.
 #ifdef ALF_RUST
-    const auto result = alf_wait_stats(samples);
-    if (result == reference) stats = result;
-    const char* backend = result == reference ? "rust-c-abi-ok" : "rust-mismatch-use-cpp";
+    static thread_local bool verified = false;
+    if (first) verified = alf_wait_stats(samples) == alf58::cpp_stats(samples);
+    const auto stats = verified ? alf_wait_stats(samples) : alf58::cpp_stats(samples);
+    const char* backend = verified ? "rust" : "cpp-fallback";
 #else
+    const auto stats = alf58::cpp_stats(samples);
     const char* backend = "cpp";
 #endif
 #ifdef __aarch64__
@@ -104,7 +105,7 @@ inline void record(uint64_t ns, bool flush, bool deferred, bool stale) {
 #else
     const char* simd = "scalar";
 #endif
-    std::fprintf(stderr, "ALF59 readback backend=%s reference=%s n=%u flush=%u peak_us=%u ge1ms=%u deferred=%d stale=%d\n",
+    std::fprintf(stderr, "ALF80 readback backend=%s cpp=%s n=%u flush=%u peak_us=%u ge1ms=%u deferred=%d stale=%d\n",
         backend, simd, count, flushes, unsigned(stats >> 32), unsigned(stats), deferred, stale);
     first = false;
     if (count == 256) count = flushes = 0;

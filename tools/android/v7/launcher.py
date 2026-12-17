@@ -12,10 +12,10 @@ def edit(path, before, after):
         raise ValueError((path,before))
     path.write_text(text.replace(before,after))
 
-home.write_text(home.read_text().replace('V6.0','V7.0').replace('HYBRID NATIVE ENGINE','COMBAT & GRAPHICS'))
+home.write_text(home.read_text().replace('V6.0','V8.0').replace('HYBRID NATIVE ENGINE','COMBAT & GRAPHICS'))
 edit(home,'        if (supportsAot) {\n            HomeSection("ALF CPU CORE SELECTOR") {',
 '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("V7.0   /   HYBRID ENGINE") {
+            HomeSection("V8.0   /   NATIVE ENGINE") {
                 val ready = !aotBusy && !pkgInstallBusy
                 val rate = if (iniValues["alf_pace45"] == "1") "45" else FpsSelection.selected(iniValues)
                 val resolution = iniValues["render_resolution"] ?: "540p"

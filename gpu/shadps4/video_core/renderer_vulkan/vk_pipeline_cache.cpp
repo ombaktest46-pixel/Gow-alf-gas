@@ -364,7 +364,7 @@ struct PipelineCache::DriverCacheState {
             if (saved_hashes[index] == hash) continue;
             if (DriverCacheFile::Save(File(index), bytes, identity)) {
                 saved_hashes[index] = hash;
-                std::printf("Driver pipeline cache: saved %zu bytes (slot %zu)\n", size, index);
+                std::printf("Driver pipeline cache: saved %zu bytes (slot %zu)\n", bytes.size(), index);
             }
         }
     }

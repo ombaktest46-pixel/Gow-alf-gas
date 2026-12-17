@@ -57,8 +57,8 @@ inline void frame(uint64_t pending) {
     std::sort(samples,samples+64);
     rusage usage{};
     getrusage(RUSAGE_SELF,&usage);
-    std::fprintf(stderr,"ALF70 frames=64 target=%u median_us=%llu p95_us=%u p99_us=%u pending_est=%u warm_batch=%u policy=%s graphics_hits_batched=%u misses=%u build_us=%u maxrss_kib=%ld\n",
-        target(),(samples[31]+uint64_t(samples[32]))/2ull,samples[60],samples[63],peak,limit,backend,
+    std::fprintf(stderr,"ALF80 frames=64 target=%u median_us=%llu p95_us=%u p99_us=%u max_us=%u pending_est=%u warm_batch=%u policy=%s graphics_hits_batched=%u misses=%u build_us=%u maxrss_kib=%ld\n",
+        target(),(samples[31]+uint64_t(samples[32]))/2ull,samples[60],samples[63],samples[63],peak,limit,backend,
         hits.exchange(0),misses.exchange(0),compile_us.exchange(0),long(usage.ru_maxrss));
     peak=0;
 }

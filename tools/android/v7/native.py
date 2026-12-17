@@ -73,7 +73,7 @@ edit(cpu,'''    AlfApplyRole(role);
     const auto cpu = Ns(CLOCK_THREAD_CPUTIME_ID);''',
 '''    const auto cpu = Ns(CLOCK_THREAD_CPUTIME_ID);
     static thread_local bool busy=true;
-    if (last_wall && last_cpu && cpu>=last_cpu && !std::strcmp(role,"GpuComm") &&
+    if (last_wall && wall>last_wall && last_cpu && cpu>=last_cpu && !std::strcmp(role,"GpuComm") &&
         !std::getenv("GOW3_ALF_CPU_MASK") && std::getenv("GOW3_ALF_ADAPTIVE")) {
         busy = alf70::saturated(unsigned(100*(cpu-last_cpu)/(wall-last_wall)),busy);
     }
@@ -146,10 +146,14 @@ edit(serial,'    auto& warm = *background;\n    using namespace std::chrono_lite
     if ((poll++ & 15u) != 0) return;
     using namespace std::chrono_literals;''')
 edit(serial,'    for (auto& entry : warm.read.Take(32)) {','''    const unsigned limit = alf70::batch.load(std::memory_order_relaxed);
-    const auto outstanding=warm.submitted.load()-warm.completed.load();
+    const auto completed=warm.completed.load();
+    const auto submitted=warm.submitted.load();
+    const auto outstanding=submitted>completed ? submitted-completed : 0;
     if (outstanding>=limit*2) return;
     warm.effects.Append(warm.staging,limit*3/4);
     warm.read.Append(warm.staging,limit-warm.staging.size());
+    warm.combat.Append(warm.staging,limit-warm.staging.size());
+    warm.effects.Append(warm.staging,limit-warm.staging.size());
     for (auto& entry : warm.staging) {''')
 edit(serial,'warm.reading || !warm.read.Empty()', 'warm.reading || !warm.effects.Empty() || !warm.read.Empty()')
 
@@ -202,3 +206,144 @@ edit(serial,'    warm.effects.Append(warm.staging,limit*3/4);',
      '''    warm.combat.Append(warm.staging,limit*3/4);
     warm.effects.Append(warm.staging,limit*3/4-warm.staging.size());''')
 edit(serial,'warm.reading || !warm.effects.Empty()', 'warm.reading || !warm.combat.Empty() || !warm.effects.Empty()')
+
+# V8 applies to the renderer actually checked out by CI.
+edit(cache, r'''            size_t size = 0;
+            auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
+            if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
+            std::vector<u8> bytes(size);
+            result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
+            if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
+            bytes.resize(size);
+''', r'''            std::vector<u8> bytes;
+            bool complete = false;
+            for (unsigned attempt = 0; attempt < 3; ++attempt) {
+                size_t size = 0;
+                auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
+                if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) break;
+                bytes.resize(size);
+                result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
+                if (result == VK_INCOMPLETE) continue;
+                if (result != VK_SUCCESS || size > bytes.size() || size < 32) break;
+                bytes.resize(size);
+                complete = true;
+                break;
+            }
+            if (!complete) continue;
+''')
+edit(cache, r'''    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
+        created_cache = instance.GetDevice().createPipelineCacheUnique({});
+    auto [cache_result, cache] = std::move(created_cache);
+    if (cache_result == vk::Result::eSuccess && !driver_data.empty())
+''', r'''    const bool restored_driver_cache =
+        created_cache.result == vk::Result::eSuccess && !driver_data.empty();
+    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty()) {
+        LOG_WARNING(Render_Vulkan, "Driver pipeline cache rejected; starting with empty cache");
+        created_cache = instance.GetDevice().createPipelineCacheUnique({});
+    }
+    auto [cache_result, cache] = std::move(created_cache);
+    if (restored_driver_cache)
+''')
+edit(cache, r'''size, index);''', r'''bytes.size(), index);''')
+
+# Retry only the dependent shader jobs through the existing synchronous path.
+edit(cache, r'''bool PipelineCache::AsyncCompilation() const {''', r'''static thread_local bool alf_sync_retry = false;
+bool PipelineCache::AsyncCompilation() const {
+    if (alf_sync_retry) return false;''')
+edit(cache, r'''        if (sel.compilation_pending) {
+            ++g_gow3_pending_draws;
+        }
+        return nullptr;''', r'''        if (!sel.compilation_pending) return nullptr;
+        ++g_gow3_pending_draws;
+        struct RetryScope {
+            bool prior = std::exchange(alf_sync_retry, true);
+            ~RetryScope() { alf_sync_retry = prior; }
+        } retry;
+        if (!RefreshGraphicsKey(sel)) return nullptr;''')
+edit(cache, r'''it_pgm->second->modules.empty() &&
+        !it_pgm->second->compilation_failed)''', r'''it_pgm->second->modules.empty() &&
+        !it_pgm->second->pending)''')
+edit(cache, r'''if (program->pending || std::ranges::find(program->failed_permutations, spec) !=
+                                    program->failed_permutations.end())''', r'''if (program->pending || (compile_async &&
+            std::ranges::find(program->failed_permutations, spec) != program->failed_permutations.end()))''')
+edit(cache, r'''                build->failure_logged = true;''', r'''                it = pending_graphics.erase(it);
+                continue;''')
+edit(cache, r'''        ++g_gow3_pending_draws;
+        return nullptr;''', r'''        // Fall through on saturation or worker failure. Never drop the draw.
+        if (auto job = pending_graphics.find(sel.graphics_key); job != pending_graphics.end()) {
+            {
+                PhaseTimer waiting{g_gow3_compile_wait_ns};
+                job->second->job.Wait();
+            }
+            PublishGraphics();
+            if (auto ready = graphics_pipelines.find(sel.graphics_key); ready != graphics_pipelines.end())
+                return remember_pipeline(ready->second.get());
+        }''')
+edit(cache, r'''            return remember_pipeline(found->second.get());''', r'''            hit();
+            return remember_pipeline(found->second.get());''')
+
+# Release the submission mutex before waking the GPU thread on both queues.
+liverpool=base/'amdgpu/liverpool.cpp'
+edit(liverpool, r'''    std::scoped_lock lk{submit_mutex};
+    ++num_submits;
+    work_retired = false;
+    submit_cv.notify_one();''', r'''    {
+        std::scoped_lock lk{submit_mutex};
+        ++num_submits;
+        work_retired = false;
+    }
+    submit_cv.notify_one();''')
+edit(liverpool, r'''    std::scoped_lock lk{submit_mutex};
+    num_mapped_queues = std::max(num_mapped_queues, gnm_vqid + 1);
+    ++num_submits;
+    work_retired = false;
+    submit_cv.notify_one();''', r'''    {
+        std::scoped_lock lk{submit_mutex};
+        num_mapped_queues = std::max(num_mapped_queues, gnm_vqid + 1);
+        ++num_submits;
+        work_retired = false;
+    }
+    submit_cv.notify_one();''')
+edit(scheduler, r'''void Scheduler::Wait(u64 tick, std::source_location caller, u64 submit_ns) {''', r'''void Scheduler::Wait(u64 tick, std::source_location caller, u64 submit_ns) {
+    if (work_semaphore.IsFree(tick) && !submit_ns) return;''')
+
+texture=base/'texture_cache/texture_cache.cpp'
+# Limit clean scans too, including skipped dirty candidates.
+edit(texture, r'''    const auto clean_up = [&](ImageId image_id) {''', r'''    unsigned scan_budget = 0;
+    const auto clean_up = [&](ImageId image_id) {
+        if (clean_only && !scan_budget--) return true;''')
+edit(texture, r'''    if (low_memory && total_used_memory >= pressure_gc_memory) {''', r'''    if (total_used_memory >= pressure_gc_memory) {
+        scan_budget = low_memory ? 512 : 128;''')
+edit(texture, r'''        const u64 min_age = aggresive ? 4 : 12;''', r'''        const u64 min_age = low_memory ? (aggresive ? 4 : 12) : (aggresive ? 32 : 64);''')
+edit(texture, r'''        num_deletions = aggresive ? 96 : 32;''', r'''        num_deletions = low_memory ? (aggresive ? 96 : 32) : (aggresive ? 24 : 8);''')
+
+# Skip attachment conversions for drivers without AMD mixed samples.
+graphics=vk/'vk_graphics_pipeline.cpp'
+edit(graphics, r'''    std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
+        return num_samples ? LiverpoolToVK::NumSamples(num_samples, instance.GetColorSampleCounts())
+                           : vk::SampleCountFlagBits::e1;
+    });
+    const vk::AttachmentSampleCountInfoAMD mixed_samples = {
+        .colorAttachmentCount = key.num_color_attachments,
+        .pColorAttachmentSamples = color_samples.data(),
+        .depthStencilAttachmentSamples =
+            LiverpoolToVK::NumSamples(key.depth_samples, instance.GetDepthSampleCounts()),
+    };
+
+''', r'''    const bool mixed_supported = instance.IsMixedDepthSamplesSupported();
+    vk::AttachmentSampleCountInfoAMD mixed_samples{};
+    if (mixed_supported) {
+        std::ranges::transform(key.color_samples, color_samples.begin(), [&instance](u8 num_samples) {
+            return num_samples ? LiverpoolToVK::NumSamples(num_samples, instance.GetColorSampleCounts())
+                               : vk::SampleCountFlagBits::e1;
+        });
+        mixed_samples = vk::AttachmentSampleCountInfoAMD{
+            .colorAttachmentCount = key.num_color_attachments,
+            .pColorAttachmentSamples = color_samples.data(),
+            .depthStencilAttachmentSamples =
+                LiverpoolToVK::NumSamples(key.depth_samples, instance.GetDepthSampleCounts()),
+        };
+    }
+
+''')
+edit(graphics, r'''instance.IsMixedDepthSamplesSupported() ? &mixed_samples''', r'''mixed_supported ? &mixed_samples''')
