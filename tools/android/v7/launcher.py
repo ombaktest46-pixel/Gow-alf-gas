@@ -91,3 +91,8 @@ edit(popup,'mutableStateOf(FpsSelection.selected(ini))',
 edit(popup,'HomePopupKind.FPS -> FpsSelection.settings(fps)',
      '''HomePopupKind.FPS -> if (fps == "45") FpsSelection.settings("60") + ("alf_pace45" to "1")
                         else FpsSelection.settings(fps)''')
+edit(game,'                String marker = BASE+"/alf-attack.bin";',
+     '''                env.put("GOW3_ALF_HINTS", BASE+"/combat-stages-v7.bin");
+                String marker = BASE+"/alf-attack.bin";''')
+edit(home,'Prewarm affects background cache loading only. Driver binaries keep their on-demand path.',
+     'Profile attacks and exit normally to prioritize those shaders on the next background cache load. Driver binaries load on demand.')
