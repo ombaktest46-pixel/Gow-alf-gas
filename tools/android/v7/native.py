@@ -211,17 +211,23 @@ shutil.copyfile(here/'checkpoint.h',vk/'checkpoint.h')
 cache.write_text('#include "checkpoint.h"\n'+cache.read_text())
 # V8 applies to the renderer actually checked out by CI.
 edit(cache, r'''            size_t size = 0;
-            auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
-            if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
-            std::vector<u8> bytes(size);
-            result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
-            if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || size > bytes.size()) continue;
-            bytes.resize(size);
-''', r'''            std::vector<u8> bytes;
-            if (!alf80::snapshot(bytes, DriverCacheFile::MaxBytes,
-                    [&](size_t* size, void* data) {
-                        return api.vkGetPipelineCacheData(device, caches[index], size, data);
-                    }, VK_SUCCESS, VK_INCOMPLETE)) continue;
+            {
+                std::scoped_lock lock{mutex};
+                auto result = api.vkGetPipelineCacheData(device, caches[index], &size, nullptr);
+                if (result != VK_SUCCESS || size < 32 || size > DriverCacheFile::MaxBytes) continue;
+                bytes.resize(size);
+                result = api.vkGetPipelineCacheData(device, caches[index], &size, bytes.data());
+                // A partial snapshot must not replace a valid on-disk cache.
+                if (result != VK_SUCCESS || size < 32 || size > bytes.size()) continue;
+                bytes.resize(size);
+            }
+''', r'''            {
+                std::scoped_lock lock{mutex};
+                if (!alf80::snapshot(bytes, DriverCacheFile::MaxBytes,
+                        [&](size_t* size, void* data) {
+                            return api.vkGetPipelineCacheData(device, caches[index], size, data);
+                        }, VK_SUCCESS, VK_INCOMPLETE)) continue;
+            }
 ''')
 edit(cache, r'''    if (created_cache.result != vk::Result::eSuccess && !driver_data.empty())
         created_cache = instance.GetDevice().createPipelineCacheUnique({});
