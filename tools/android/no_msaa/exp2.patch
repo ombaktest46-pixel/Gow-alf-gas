@@ -1,0 +1,432 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf82.h b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+index b060624a..b514292f 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf82.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+@@ -132,15 +132,8 @@ struct Controller {
+         const auto& o=options();
+         unsigned limit=std::min(requested?requested:policy.frames,std::max(1u,capacity));
+         if(o.low) limit=1;
+-        auto start=alf81::us();
+-        const auto known=scheduler.AlfCompleted();
+-        const auto inFlight=retire(ticks,ready,known,limit,[&](U tick){
+-            scheduler.Wait(tick);
+-            blocked+=alf81::us()-start;
+-        });
+-        drawTick.store(ready);
+-        drawDone.store(scheduler.AlfCompleted());
+-        peak=std::max(peak,inFlight);
++        // Use the existing pacing slack before testing the previous flip.
++        // The same timeline retirement still gates return to the guest.
+         const unsigned fps=policy.fps;
+         effectiveFps.store(fps?fps:60);
+         // 60 Hz remains the game's own clock. Lower caps throttle real flips only.
+@@ -152,6 +145,15 @@ struct Controller {
+                 slept+=duration_cast<microseconds>(steady_clock::now()-now).count();
+             }
+         }
++        auto start=alf81::us();
++        const auto known=scheduler.AlfCompleted();
++        const auto inFlight=retire(ticks,ready,known,limit,[&](U tick){
++            scheduler.Wait(tick);
++            blocked+=alf81::us()-start;
++        });
++        drawTick.store(ready);
++        drawDone.store(scheduler.AlfCompleted());
++        peak=std::max(peak,inFlight);
+         const U now=alf81::us();
+         const U prev=std::exchange(last,now);
+         if (!prev) return;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 6279aba0..a3de9723 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -334,6 +334,7 @@ struct PipelineCache::DriverCacheState {
+     std::filesystem::path directory;
+     std::mutex mutex;
+     std::condition_variable_any wake;
++    std::atomic<bool> checkpoint{false};
+     std::jthread worker;
+     std::vector<vk::PipelineCache> caches;
+     std::vector<u64> saved_hashes;
+@@ -347,7 +348,7 @@ struct PipelineCache::DriverCacheState {
+     // Serialize checkpoints separately from Vulkan pipeline creation.
+     // The Vulkan cache itself remains externally synchronized by mutex.
+     std::mutex save_mutex;
+-    void Save(vk::Device device) {
++    bool Save(vk::Device device) {
+         std::scoped_lock save_lock{save_mutex};
+         const auto& api = VULKAN_HPP_DEFAULT_DISPATCHER;
+         for (size_t index = 0; index < caches.size(); ++index) {
+@@ -357,7 +358,7 @@ struct PipelineCache::DriverCacheState {
+                 if (!alf80::snapshot(bytes, DriverCacheFile::MaxBytes,
+                         [&](size_t* size, void* data) {
+                             return api.vkGetPipelineCacheData(device, caches[index], size, data);
+-                        }, VK_SUCCESS, VK_INCOMPLETE)) continue;
++                        }, VK_SUCCESS, VK_INCOMPLETE)) return false;
+             }
+             // Hashing and filesystem I/O do not access a Vulkan object.
+             // Pipeline creation can proceed while this immutable copy is saved.
+@@ -366,8 +367,9 @@ struct PipelineCache::DriverCacheState {
+             if (DriverCacheFile::Save(File(index), bytes, identity)) {
+                 saved_hashes[index] = hash;
+                 std::printf("Driver pipeline cache: saved %zu bytes (slot %zu)\n", bytes.size(), index);
+-            }
++            } else return false;
+         }
++        return true;
+     }
+ };
+ 
+@@ -410,7 +412,7 @@ void PipelineCache::StartDriverCache() {
+         }
+     }
+     state.caches.push_back(*pipeline_cache);
+-    for (const auto& cache : worker_pipeline_caches) state.caches.push_back(*cache);
++    // EXP2 compiles synchronously into slot zero, including warm-up.
+     state.saved_hashes.resize(state.caches.size());
+     state.worker = std::jthread([this, &state](std::stop_token stop) {
+         Common::SetCurrentThreadName("gow3:DriverCache");
+@@ -421,7 +423,8 @@ void PipelineCache::StartDriverCache() {
+         // Subsequent snapshots retain the existing 30-second cadence.
+         auto interval = std::chrono::seconds(10);
+         while (!stop.stop_requested()) {
+-            state.wake.wait_for(lock, stop, interval, [] { return false; });
++            state.wake.wait_for(lock, stop, interval, [&] { return state.checkpoint.load(); });
++            state.checkpoint = false;
+             if (!stop.stop_requested()) SaveDriverCache();
+             interval = std::chrono::seconds(30);
+         }
+@@ -432,10 +435,16 @@ void PipelineCache::StopDriverCache() {
+     if (driver_cache) driver_cache->Stop();
+ }
+ 
+-void PipelineCache::SaveDriverCache() {
++void PipelineCache::CheckpointWarmCache() {
+     if (!driver_cache) return;
+-    try { driver_cache->Save(instance.GetDevice()); }
+-    catch (...) { LOG_WARNING(Render_Vulkan, "Driver pipeline cache checkpoint skipped"); }
++    driver_cache->checkpoint = true;
++    driver_cache->wake.notify_one();
++}
++
++void PipelineCache::SaveDriverCache() {
++    if (!driver_cache || !cache_dirty.exchange(false)) return;
++    try { if (!driver_cache->Save(instance.GetDevice())) cache_dirty = true; }
++    catch (...) { cache_dirty = true; LOG_WARNING(Render_Vulkan, "Driver pipeline cache checkpoint skipped"); }
+ }
+ 
+ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+@@ -561,9 +570,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
+                vk::to_string(cache_result));
+     pipeline_cache = std::move(cache);
+-    // gow3: the compiler threads always exist; the in-game menu switches async compilation live
+-    // (Gow3Settings::async_shaders, GOW3_ASYNC_SHADERS at start).
+-    {
++    // EXP2 has no speculative capture or async shader jobs. Cached SPIR-V
++    // prewarming uses the separate bounded WarmupPool.
++    if (AsyncCompilation()) {
+         // Android ARM64 (unlike the desktop benchmark rig) has heterogeneous
+         // CPU cores. A full 4+2 compiler/capture pool plus the draw workers and
+         // FEX can preempt the game's GPU command thread. Keep two compilation
+@@ -833,8 +842,7 @@ void PipelineCache::FinishCompilations() {
+ 
+ static thread_local bool alf_sync_retry = false;
+ bool PipelineCache::AsyncCompilation() const {
+-    if (alf_sync_retry) return false;
+-    return compiler && Gow3Settings::Get().async_shaders.load(std::memory_order_relaxed);
++    return false; // isolated EXP2 policy, including imported profiles
+ }
+ 
+ void PipelineCache::SeedWorkerCaches() {
+@@ -912,9 +920,6 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+             local_hits=0;
+         }
+     };
+-    SeedWorkerCaches();
+-    PublishShaders();
+-    PublishGraphics();
+     PumpWarmUp();
+     used_prepared = nullptr;
+     if (prepared) {
+@@ -1003,6 +1008,13 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+     if (!is_new) hit();
+     const auto build_start=is_new ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+     if (is_new) {
++        if (background && !EmulatorSettings.IsShaderCollect()) {
++            if (auto warm = TakeWarmGraphics(sel.graphics_key)) {
++                it.value() = std::move(warm);
++                hit();
++                return remember_pipeline(it->second.get());
++            }
++        }
+         const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
+         LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
+         CompileTimer timer;
+@@ -1015,6 +1027,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+         alf70::misses.fetch_add(1,std::memory_order_relaxed);
+         alf70::compile_us.fetch_add(unsigned(std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now()-build_start).count()),std::memory_order_relaxed);
++        cache_dirty = true;
+         RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
+         ++num_new_pipelines;
+ 
+@@ -1032,8 +1045,6 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+ }
+ 
+ const ComputePipeline* PipelineCache::GetComputePipeline() {
+-    PublishShaders();
+-    PublishGraphics();
+     PumpWarmUp();
+     if (!RefreshComputeKey()) {
+         return nullptr;
+@@ -1048,6 +1059,7 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
+         it.value() = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
+                                                        *pipeline_cache, compute_key, *sel.infos[0],
+                                                        sel.modules[0], sdata, false);
++        cache_dirty = true;
+         RegisterPipelineData(compute_key, sdata);
+         ++num_new_pipelines;
+ 
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+index b5a098cc..c0cb09b1 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -203,6 +203,9 @@ private:
+     void ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data);
+     bool MergeWarmStage(WarmStage& stage);
+     void PumpWarmUp();
++    std::unique_ptr<GraphicsPipeline> TakeWarmGraphics(const GraphicsPipelineKey& key);
++    void CheckpointWarmCache();
++    std::atomic<bool> cache_dirty{true};
+     void StopWarmUp();
+     bool AsyncCompilation() const;
+     bool RefreshGraphicsKey(PipelineSelection& sel);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index e4622e3e..6b954b92 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -1,3 +1,4 @@
++#include "warm_slot.h"
+ #include "hints.h"
+ #include "frame.h"
+ // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
+@@ -1035,6 +1036,12 @@ struct PipelineCache::WarmStage {
+ // gow3: StartBackgroundWarmUp. The pool reads the store and builds the pipelines at low
+ // priority; the GPU thread merges the stages and publishes the pipelines a few at a time.
+ struct PipelineCache::BackgroundWarmup {
++    using Slot = alfms::WarmSlot<GraphicsPipeline>;
++    // GPU thread owns the index. Workers hold individual slots only.
++    tsl::robin_map<GraphicsPipelineKey, std::shared_ptr<Slot>> inflight;
++    WarmupInbox<std::shared_ptr<WarmStage>> ready;
++    std::vector<std::shared_ptr<WarmStage>> early;
++    u32 joined = 0, takeover = 0, premerged = 0, duplicates = 0;
+     struct Entry {
+         std::chrono::steady_clock::time_point queued;
+         bool compute = false;
+@@ -1046,7 +1053,7 @@ struct PipelineCache::BackgroundWarmup {
+     struct Built {
+         GraphicsPipelineKey graphics_key{};
+         ComputePipelineKey compute_key{};
+-        std::unique_ptr<GraphicsPipeline> graphics;
++        std::shared_ptr<Slot> graphics;
+         std::unique_ptr<ComputePipeline> compute;
+     };
+ 
+@@ -1167,7 +1174,9 @@ void PipelineCache::ReadWarmEntry(BackgroundWarmup& warm, std::vector<u8>&& data
+                 }
+             }
+             warm.shader_io_ns += ElapsedNs(io_started) - module_time;
+-            if (!stage->module) {
++            if (stage->module) {
++                warm.ready.Push(stage);
++            } else {
+                 stage->merged = true; // unusable: info stays null
+             }
+         }
+@@ -1220,6 +1229,17 @@ bool PipelineCache::MergeWarmStage(WarmStage& stage) {
+     return true;
+ }
+ 
++std::unique_ptr<GraphicsPipeline> PipelineCache::TakeWarmGraphics(const GraphicsPipelineKey& key) {
++    auto& warm = *background;
++    if (warm.finished) return {};
++    const auto it = warm.inflight.find(key);
++    if (it == warm.inflight.end()) return {};
++    auto result = it->second->take();
++    warm.joined += bool(result);
++    warm.takeover += !result;
++    return result;
++}
++
+ void PipelineCache::PumpWarmUp() {
+     if (!background || background->finished) {
+         return;
+@@ -1245,10 +1265,14 @@ void PipelineCache::PumpWarmUp() {
+     // Built pipelines: the first one ready for a key wins (the game may have compiled it).
+     warm.built.Append(warm.published,64);
+     for (auto& built : warm.published) {
+-        const bool kept =
+-            built.graphics
+-                ? PublishFirst(graphics_pipelines, built.graphics_key, std::move(built.graphics))
+-                : PublishFirst(compute_pipelines, built.compute_key, std::move(built.compute));
++        bool kept = false;
++        if (built.graphics) {
++            warm.inflight.erase(built.graphics_key);
++            if (auto pipeline = built.graphics->take())
++                kept = PublishFirst(graphics_pipelines, built.graphics_key, std::move(pipeline));
++        } else {
++            kept = PublishFirst(compute_pipelines, built.compute_key, std::move(built.compute));
++        }
+         warm.loaded += kept;
+         warm.done.fetch_add(1, std::memory_order_relaxed);
+     }
+@@ -1268,6 +1292,13 @@ void PipelineCache::PumpWarmUp() {
+     const auto completed=warm.completed.load();
+     const auto submitted=warm.submitted.load();
+     const auto outstanding=submitted>completed ? submitted-completed : 0;
++    warm.ready.Append(warm.early,limit*2);
++    for (auto& stage : warm.early) {
++        if (stage->merged) continue;
++        std::unique_lock lock{programs_mutex};
++        warm.premerged += MergeWarmStage(*stage);
++    }
++    warm.early.clear();
+     if (outstanding>=limit*2) return;
+     warm.combat.Append(warm.staging,limit*3/4);
+     warm.effects.Append(warm.staging,limit*3/4-warm.staging.size());
+@@ -1305,8 +1336,18 @@ void PipelineCache::PumpWarmUp() {
+             warm.done.fetch_add(1, std::memory_order_relaxed);
+             continue;
+         }
++        std::shared_ptr<BackgroundWarmup::Slot> slot;
++        if (!entry.compute) {
++            auto [it, inserted] = warm.inflight.try_emplace(entry.graphics_key);
++            if (!inserted) {
++                ++warm.duplicates;
++                ++warm.done;
++                continue;
++            }
++            slot = it.value() = std::make_shared<BackgroundWarmup::Slot>();
++        }
+         ++warm.submitted;
+-        warm.pool->Push([this, &warm, queued = std::chrono::steady_clock::now(),
++        warm.pool->Push([this, &warm, slot, queued = std::chrono::steady_clock::now(),
+                           compute = entry.compute, graphics_key = entry.graphics_key,
+                          compute_key = entry.compute_key, sdata = entry.sdata, infos, modules,
+                          fetch]() mutable {
+@@ -1320,10 +1361,14 @@ void PipelineCache::PumpWarmUp() {
+                     instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
+                     *infos[0], modules[0], compute_data, true);
+             } else {
+-                built.graphics = std::make_unique<GraphicsPipeline>(
+-                    instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
+-                    no_runtime_infos, fetch, modules, sdata, true);
++                built.graphics = slot;
++                slot->build([&] {
++                    return std::make_unique<GraphicsPipeline>(
++                        instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
++                        no_runtime_infos, fetch, modules, sdata, true);
++                });
+             }
++            cache_dirty = true;
+             warm.built.Push(std::move(built));
+             return true;
+         });
+@@ -1372,6 +1417,10 @@ void PipelineCache::PumpWarmUp() {
+                 g_gow3_pipeline_total_ns / 1e9);
+     // The idle threads stay parked (StopWarmUp).
+     warm.finished = true;
++    warm.inflight.clear();
++    std::printf("ALF83_EXP2_WARM joined=%u takeover=%u duplicates=%u early_stages=%u\n",
++                warm.joined, warm.takeover, warm.duplicates, warm.premerged);
++    CheckpointWarmCache();
+     Gow3Overlay::SetBackgroundLoading(0, 0);
+     Storage::DataBase::Instance().FinishPreload();
+ }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index f5aff943..02f7c4ea 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -534,7 +534,7 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
+ }
+ 
+ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+-    if (alfms::effective(src->info.num_samples) == 1 && alfms::effective(dst->info.num_samples) == 1) {
++    if (src->target_samples == 1 && dst->target_samples == 1) {
+         if (instance.IsMaintenance8Supported() ||
+             src->info.props.is_depth == dst->info.props.is_depth) {
+             CopyImage(src, dst);
+@@ -545,7 +545,7 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+                 staging_pool.Request(COPY_BUFFER_SIZE, VideoCore::MemoryType::DeviceLocal);
+             CopyImageWithBuffer(src, dst, copy_ref.buffer, copy_ref.offset);
+         }
+-    } else if (alfms::effective(src->info.num_samples) == 1 && alfms::effective(dst->info.num_samples) > 1 &&
++    } else if (src->target_samples == 1 && dst->target_samples > 1 &&
+                dst->info.props.is_depth) {
+         // Perform a rendering pass to transfer the channels of source as samples in dest.
+         bool needs_flush =
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 940cc92f..e68b489e 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -230,6 +230,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+     : guest_begin{info_.guest_address}, guest_end{info_.guest_address + info_.guest_size},
+       info{info_}, runtime{&runtime_}, slot_image_views{&slot_image_views_} {
+     Gow3Stats::Timer timer{Gow3Stats::t_image_create};
++    target_samples = alfms::effective(info.num_samples);
+     if (info.pixel_format == vk::Format::eUndefined) {
+         return;
+     }
+@@ -304,14 +305,14 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+         },
+         .mipLevels = static_cast<u32>(info.resources.levels),
+         .arrayLayers = static_cast<u32>(info.resources.layers),
+-        .samples = LiverpoolToVK::NumSamples(alfms::effective(info.num_samples), supported_samples),
++        .samples = LiverpoolToVK::NumSamples(target_samples, supported_samples),
+         .tiling = tiling,
+         .usage = usage_flags,
+         .initialLayout = vk::ImageLayout::eUndefined,
+     };
+ 
+     backing = &backing_images.emplace_back();
+-    backing->num_samples = alfms::effective(info.num_samples);
++    backing->num_samples = target_samples;
+     backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
+     if (pool81) pool81->acquire(backing->image,image_ci);
+     if (!backing->image) backing->image.Create(image_ci,pool81);
+@@ -326,7 +327,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+ Image::~Image() = default;
+ 
+ ImageView& Image::FindView(const ImageViewInfo& view_info, bool ensure_guest_samples) {
+-    if (ensure_guest_samples && (backing->num_samples > 1) != (alfms::effective(info.num_samples) > 1)) {
++    if (ensure_guest_samples && (backing->num_samples > 1) != (target_samples > 1)) {
+         runtime->SetBackingSamples(this, info.num_samples);
+     }
+     const auto& view_infos = backing->image_view_infos;
+diff --git a/gpu/shadps4/video_core/texture_cache/image.h b/gpu/shadps4/video_core/texture_cache/image.h
+index 9e7fab38..a126f50a 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.h
++++ b/gpu/shadps4/video_core/texture_cache/image.h
+@@ -189,6 +189,8 @@ public:
+     u64 alias_generation{};
+ 
+     ImageInfo info;
++    // Session-constant logical count. Guest layout and transient backing stay separate.
++    u32 target_samples = 1;
+     Vulkan::Runtime* runtime;
+     Common::SlotVector<ImageView>* slot_image_views;
+     vk::ImageAspectFlags aspect_mask = vk::ImageAspectFlagBits::eColor;
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index 12859b6c..17a088eb 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1375,7 +1375,7 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
+     }
+     if (memo && !Gow3Toggle::Disabled(Gow3Toggle::TextureViewMemo)) {
+         if (memo->image_id == image_id && image.backing && memo->backing == image.backing &&
+-            memo->view_id && ((image.backing->num_samples > 1) == (alfms::effective(image.info.num_samples) > 1)) &&
++            memo->view_id && ((image.backing->num_samples > 1) == (image.target_samples > 1)) &&
+             slot_image_views[memo->view_id].info == desc.view_info) {
+             return slot_image_views[memo->view_id];
+         }

@@ -21,10 +21,10 @@ inline unsigned mode() {
     return m;
 }
 inline const char* cache() {
-    return mode()==2?"nomsa-exp1":"guest-exp1";
+    return mode()==2?"nomsa-exp2":"guest-exp2";
 }
 inline bool convert(unsigned n) { return n==2 && mode()==2; }
-inline unsigned effective(unsigned n) { return convert(n)?1:n; }
+inline unsigned effective(unsigned n) { return n==1 ? 1 : (convert(n)?1:n); }
 
 struct Stats {
     std::atomic<unsigned> single{}, converted{}, fallback{}, multi{}, resolves{}, copies{};
@@ -41,8 +41,8 @@ struct Stats {
             ++multi;
             if (requested()) ++fallback;
         } else {
-            ++single;
-            if (original==2 && logical==1 && mode()==2) ++converted;
+            single.fetch_add(1,std::memory_order_relaxed);
+            if (original==2 && logical==1 && mode()==2) converted.fetch_add(1,std::memory_order_relaxed);
         }
     }
     void report() {
