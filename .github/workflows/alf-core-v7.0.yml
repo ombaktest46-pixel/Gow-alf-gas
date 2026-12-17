@@ -1,7 +1,7 @@
-name: ALF V8.0 Native Engine Overhaul
+name: ALF V8.1 GPU Stability and Memory Engine
 on:
   push:
-    branches: [alf-core-v8.0]
+    branches: [alf-core-v8.1]
   workflow_dispatch:
     inputs:
       cpp_only:
@@ -11,7 +11,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: alf-core-v8.0
+  group: alf-core-v8.1
   cancel-in-progress: true
 jobs:
   native-regressions:
@@ -33,6 +33,10 @@ jobs:
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4/video_core/renderer_vulkan tools/android/hybrid/test_combat60.cpp -o /tmp/combat60
           /tmp/combat60
           python3 tools/android/v7/native.py native-source
+          python3 tools/android/v81/native.py native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror tools/android/v81/test.cpp -o /tmp/alf81
+          /tmp/alf81
+          python3 -c 'import subprocess; r=subprocess.run(["/tmp/alf81","loss"], capture_output=True); assert r.returncode==74 and b"result=-4" in r.stderr'
           g++ -std=c++20 -O2 tools/android/v7/test_hints.cpp -o /tmp/hints
           /tmp/hints
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4 tools/android/v7/test_ring.cpp -o /tmp/ring
@@ -146,9 +150,9 @@ jobs:
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
-          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.0"').replace('versionCode = 2010839', 'versionCode = 8000000')
+          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.1"').replace('versionCode = 2010839', 'versionCode = 8010000')
           s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF V8.0"')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF V8.1"')
           p.write_text(s)
           PY
       - name: Resolve Gradle plugins before native build
@@ -189,6 +193,10 @@ jobs:
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4/video_core/renderer_vulkan tools/android/hybrid/test_combat60.cpp -o /tmp/combat60
           /tmp/combat60
           python3 tools/android/v7/native.py native-source
+          python3 tools/android/v81/native.py native-source
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror tools/android/v81/test.cpp -o /tmp/alf81
+          /tmp/alf81
+          python3 -c 'import subprocess; r=subprocess.run(["/tmp/alf81","loss"], capture_output=True); assert r.returncode==74 and b"result=-4" in r.stderr'
           g++ -std=c++20 -O2 tools/android/v7/test_hints.cpp -o /tmp/hints
           /tmp/hints
           g++ -std=c++20 -O2 -I native-source/gpu/shadps4 tools/android/v7/test_ring.cpp -o /tmp/ring
@@ -280,7 +288,7 @@ jobs:
           fi
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
-          apk=out/aot/GOW-Port-ALF-V8.0.apk
+          apk=out/aot/GOW-Port-ALF-V8.1.apk
           "$bt/apksigner" sign --ks "$key" --ks-key-alias alf-aot --ks-pass pass:android --key-pass pass:android --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose "$apk"
           # The source APK was checked against upstream's identity before staging.
@@ -289,8 +297,8 @@ jobs:
           from pathlib import Path
           src = Path("upstream/tools/android/bionic/validate_apk.py")
           validator = src.read_text()
-          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.0'"),
-                           ("versionCode='2010839'", "versionCode='8000000'")]:
+          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.1'"),
+                           ("versionCode='2010839'", "versionCode='8010000'")]:
               if validator.count(old) != 1:
                   raise RuntimeError(f"Unexpected upstream APK identity check {old}")
               validator = validator.replace(old, new)
@@ -302,27 +310,27 @@ jobs:
           else
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
           fi
-          (cd out/aot && sha256sum GOW-Port-ALF-V8.0.apk > GOW-Port-ALF-V8.0.apk.sha256)
+          (cd out/aot && sha256sum GOW-Port-ALF-V8.1.apk > GOW-Port-ALF-V8.1.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GOW-Port-ALF-V8.0
+          name: GOW-Port-ALF-V8.1
           path: |
-            out/aot/GOW-Port-ALF-V8.0.apk
-            out/aot/GOW-Port-ALF-V8.0.apk.sha256
+            out/aot/GOW-Port-ALF-V8.1.apk
+            out/aot/GOW-Port-ALF-V8.1.apk.sha256
       - name: Publish signed APK directly to GitHub Releases
-        if: success() && github.ref == 'refs/heads/alf-core-v8.0'
+        if: success() && github.ref == 'refs/heads/alf-core-v8.1'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tag="alf-v8.0-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          tag="alf-v8.1-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" \
-            out/aot/GOW-Port-ALF-V8.0.apk \
-            out/aot/GOW-Port-ALF-V8.0.apk.sha256 \
+            out/aot/GOW-Port-ALF-V8.1.apk \
+            out/aot/GOW-Port-ALF-V8.1.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "GOW Port ALF V8.0 Native Engine Overhaul - build ${GITHUB_RUN_NUMBER}" \
-            --notes "Signed and verified APK. Download the APK directly; no extraction required. Experimental ARM64 build. Adaptive warm-up, combat profiling and bounded readback queue. Device performance unverified." \
+            --title "GOW Port ALF V8.1 GPU Stability and Memory Engine - build ${GITHUB_RUN_NUMBER}" \
+            --notes "Signed and verified APK. Download the APK directly; no extraction required. Experimental ARM64 build. Adaptive submission depth, texture residency and Vulkan fault diagnostics. Device performance unverified." \
             --prerelease --latest=false
-          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-V8.0.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-V8.1.apk" >> "$GITHUB_STEP_SUMMARY"

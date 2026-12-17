@@ -12,10 +12,10 @@ def edit(path, before, after):
         raise ValueError((path,before))
     path.write_text(text.replace(before,after))
 
-home.write_text(home.read_text().replace('V6.0','V8.0').replace('HYBRID NATIVE ENGINE','COMBAT & GRAPHICS'))
+home.write_text(home.read_text().replace('V6.0','V8.1').replace('HYBRID NATIVE ENGINE','COMBAT & GRAPHICS'))
 edit(home,'        if (supportsAot) {\n            HomeSection("ALF CPU CORE SELECTOR") {',
 '''        if (supportsAot && !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)) {
-            HomeSection("V8.0   /   NATIVE ENGINE") {
+            HomeSection("V8.1   /   NATIVE ENGINE") {
                 val ready = !aotBusy && !pkgInstallBusy
                 val rate = if (iniValues["alf_pace45"] == "1") "45" else FpsSelection.selected(iniValues)
                 val resolution = iniValues["render_resolution"] ?: "540p"
@@ -47,6 +47,7 @@ edit(home,'        if (supportsAot) {\n            HomeSection("ALF CPU CORE SEL
                     color = LauncherColors.textMuted, fontSize = 12.sp)
                 for ((key,label) in remember { listOf(
                     "alf_adaptive" to "Adaptive GpuComm placement",
+                    "alf81_trace" to "ALF81 GPU and memory diagnostics",
                     "alf_prewarm" to "Prioritize cached blended pipelines") }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(label,Modifier.weight(1f),color = LauncherColors.textPrimary)
@@ -77,6 +78,7 @@ edit(game,anchor,'''                int plan70=CombatFx.plan("1".equals(setting(
                     "1".equals(setting("alf_adaptive")), "1".equals(setting("alf_prewarm")));
                 String target70=(plan70 & 1)!=0 ? "45" : FpsSelection.selected(setting("fps_limit"),setting("engine_fps"));
                 env.put("GOW3_ALF_FPS",target70);
+                if ("1".equals(setting("alf81_trace"))) env.put("GOW3_ALF81_TRACE","1");
                 if ((plan70 & 2)!=0) {
                     env.put("GOW3_ALF_ADAPTIVE","1");
                     env.put("GOW3_ALF_ROLE_SPLIT","1");
