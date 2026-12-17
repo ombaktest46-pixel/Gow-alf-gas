@@ -14,6 +14,19 @@ concurrency:
   group: alf-core-v8.1
   cancel-in-progress: true
 jobs:
+  vulkan-retirement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deferred image reuse on Mesa software Vulkan
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y libvulkan-dev mesa-vulkan-drivers
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          g++ -std=c++20 -O2 -Wall -Werror tools/android/v81/vulkan_test.cpp -lvulkan -o /tmp/vk81
+          timeout 30 /tmp/vk81
   native-regressions:
     runs-on: ubuntu-24.04
     steps:
@@ -58,6 +71,7 @@ jobs:
           g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I gpu/shadps4 tests/test_warmup_inbox.cpp -o /tmp/alf-warmup-inbox
           /tmp/alf-warmup-inbox
   build:
+    needs: [native-regressions, vulkan-retirement]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:

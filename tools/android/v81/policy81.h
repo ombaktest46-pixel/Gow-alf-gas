@@ -49,7 +49,8 @@ struct Retired {
         for (auto& e : entries) e = T{};
         bytes = 0;
     }
-    bool put(T& item, U cap) {
+    bool put(T& item, U cap, U tick, U completed) {
+        if (tick>completed) return false;
         if (!item || !item.size_bytes || item.size_bytes > cap || bytes > cap-item.size_bytes)
             return false;
         for (auto& e : entries) if (!e) {

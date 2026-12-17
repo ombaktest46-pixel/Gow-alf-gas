@@ -29,11 +29,12 @@ int main(int argc, char**) {
     assert(!s.available() && !s.bytes);
     Retired<Item,2> pool;
     Item a{std::make_unique<int>(1),8}, b{std::make_unique<int>(2),9}, out;
-    assert(pool.put(a,16) && !a && pool.bytes==8);
-    assert(!pool.put(b,16) && b);
+    assert(!pool.put(a,16,4,3) && a && !pool.bytes);
+    assert(pool.put(a,16,4,4) && !a && pool.bytes==8);
+    assert(!pool.put(b,16,4,5) && b);
     assert(!pool.take(out,[](auto& item){return *item.id==2;}));
     assert(pool.take(out,[](auto& item){return *item.id==1;}) && *out.id==1);
-    assert(!pool.bytes && pool.put(b,16));
+    assert(!pool.bytes && pool.put(b,16,4,5));
     assert(!pool.take(out,[](auto&){return true;}));
     pool.clear(); assert(!pool.bytes);
     Counter tick{0};

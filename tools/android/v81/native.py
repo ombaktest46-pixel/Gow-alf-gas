@@ -114,7 +114,7 @@ edit(ih,'        image_ci = std::move(other.image_ci);',
 edit(ih,'struct Image {','''struct ImagePool81 {
     std::mutex mutex;
     alf81::Retired<UniqueImage,32> retired;
-    void recycle(UniqueImage& item);
+    void recycle(UniqueImage& item, u64 tick, u64 completed);
     void acquire(UniqueImage& out, const vk::ImageCreateInfo& ci);
     void trim();
 };
@@ -126,7 +126,7 @@ edit(image,'Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& i
      'Common::SlotVector<ImageView>& slot_image_views_, const ImageInfo& info_, ImagePool81* pool81)')
 edit(image,'    backing->image.Create(image_ci);','''    if (pool81) pool81->acquire(backing->image,image_ci);
     if (!backing->image) backing->image.Create(image_ci);''')
-edit(image,'UniqueImage::~UniqueImage() {','''void ImagePool81::recycle(UniqueImage& item) {
+edit(image,'UniqueImage::~UniqueImage() {','''void ImagePool81::recycle(UniqueImage& item, u64 tick, u64 completed) {
     const auto& ci=item.image_ci;
     if (!item || !item.size_bytes || item.size_bytes>8*alf81::MiB || ci.pNext ||
         ci.queueFamilyIndexCount || ci.initialLayout!=vk::ImageLayout::eUndefined ||
@@ -134,7 +134,7 @@ edit(image,'UniqueImage::~UniqueImage() {','''void ImagePool81::recycle(UniqueIm
         (ci.usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)) return;
     std::scoped_lock lock{mutex};
     if (alf81::pressure.load()!=0) return;
-    retired.put(item,24*alf81::MiB);
+    retired.put(item,24*alf81::MiB,tick,completed);
     alf81::poolBytes.store(retired.bytes);
 }
 void ImagePool81::trim() {
@@ -175,11 +175,13 @@ edit(cache,'slot_images.insert(instance, runtime, slot_image_views, info);',
      'slot_images.insert(instance, runtime, slot_image_views, info, &pool81);',3)
 edit(cache,'slot_images.insert(instance, runtime, slot_image_views, new_info);',
      'slot_images.insert(instance, runtime, slot_image_views, new_info, &pool81);')
+edit(cache,'    scheduler.DeferOperation([this, image_id] {',
+     '    scheduler.DeferOperation([this, image_id, tick81=scheduler.CurrentTick()] {')
 edit(cache,'                slot_image_views.erase(image_view_id);\n            }\n        }\n        slot_images.erase(image_id);',
 '''                slot_image_views.erase(image_view_id);
             }
             // Executed only after the scheduler retires the last referencing tick.
-            pool81.recycle(backing.image);
+            pool81.recycle(backing.image,tick81,scheduler.AlfCompleted());
         }
         slot_images.erase(image_id);''')
 edit(ch,'        u64 generation = ~0ULL;\n        ImageId image_id{};',
@@ -315,3 +317,39 @@ edit(resources,'    ASSERT(result == vk::Result::eSuccess);',
 '''    if (result != vk::Result::eSuccess)
         alf81::stop("command-allocation",int(result),alf81::submitted.load());
     ASSERT(result == vk::Result::eSuccess);''')
+
+# On OOM free only already retired, unreferenced images. Retry once with
+# VMA's budget restriction still active. Never retry a lost device.
+edit(ih,'struct UniqueImage {','struct ImagePool81;\nstruct UniqueImage {')
+edit(ih,'    void Create(const vk::ImageCreateInfo& image_ci);',
+     '    void Create(const vk::ImageCreateInfo& image_ci, ImagePool81* cache81=nullptr);')
+edit(image,'void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {',
+     'void UniqueImage::Create(const vk::ImageCreateInfo& image_ci, ImagePool81* cache81) {\n    alf81::guard();')
+edit(image,'    if (!backing->image) backing->image.Create(image_ci);',
+     '    if (!backing->image) backing->image.Create(image_ci,pool81);')
+edit(image,'    if (result!=VK_SUCCESS) {',r'''    if (result==VK_ERROR_OUT_OF_DEVICE_MEMORY && cache81 && alf81::poolBytes.load()) {
+        std::fprintf(stderr,"ALF81 image allocation result=%d trim_retired_then_retry=1\n",int(result));
+        cache81->trim();
+        alf81::guard();
+        result=vmaCreateImage(allocator,&image_ci_unsafe,&alloc_ci,&unsafe_image,&allocation,&alloc_info);
+    }
+    if (result!=VK_SUCCESS) {''')
+
+# Submission arrays have a hard four-semaphore limit, also in release builds.
+sh=vk/'vk_scheduler.h'
+include(sh)
+edit(sh,'        ASSERT(num_wait_semas < wait_semas.size());',
+'''        if (num_wait_semas>=wait_semas.size())
+            alf81::stop("wait-capacity",0,alf81::submitted.load());''')
+edit(sh,'        ASSERT(num_signal_semas < signal_semas.size());',
+'''        if (num_signal_semas>=signal_semas.size())
+            alf81::stop("signal-capacity",0,alf81::submitted.load());''')
+edit(scheduler,'    Check(current_cmdbuf.end());',
+'''    const auto end81=current_cmdbuf.end();
+    if (end81!=vk::Result::eSuccess)
+        alf81::stop("command-end",int(end81),signal_value,work_semaphore.KnownGpuTick());''')
+edit(scheduler,'    Check(current_cmdbuf.begin(begin_info));',
+'''    alf81::guard();
+    const auto begin81=current_cmdbuf.begin(begin_info);
+    if (begin81!=vk::Result::eSuccess)
+        alf81::stop("command-begin",int(begin81),work_semaphore.CurrentTick(),work_semaphore.KnownGpuTick());''')
