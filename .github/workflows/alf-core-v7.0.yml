@@ -294,7 +294,7 @@ jobs:
         run: |
           cd upstream
           for attempt in 1 2 3; do
-            if bash android-launcher/gradlew -p android-launcher :app:testReleaseUnitTest --tests com.gow3.android.feature.home.Profile82Test :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
+            if bash android-launcher/gradlew -p android-launcher :app:testReleaseUnitTest --tests com.gow3.android.feature.home.Profile82Test --tests com.gow3.android.GameSfoTest -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false :app:assembleRelease -Pgow3Bionic=true -Pgow3BionicUboTest=true --no-daemon --max-workers=2 --no-configuration-cache --stacktrace --info; then
               exit 0
             fi
             if [ "$attempt" = 3 ]; then exit 1; fi
