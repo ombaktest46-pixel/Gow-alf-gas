@@ -168,6 +168,24 @@ def patched_trace(data, script):
             with tarfile.open(fileobj=compressed, mode="w") as new:
                 for member in members:
                     content = old.extractfile(member) if member.isfile() else None
+                    if member.name == "gow3port/scripts/launch_env.py":
+                        source = content.read().decode()
+                        gate = (Path(__file__).resolve().parents[1] / "no_msaa/gate.py").read_text()
+                        point = "    identity_check = patch_profile_status(game)"
+                        if source.count(point) != 1:
+                            raise ValueError("Unexpected MSAA gate location")
+                        source = source.replace(point, point + """
+    msaa_env, ini['patch_msaa_1x'] = msaa_plan(identity_check, ini.get('alf_msaa', '2'))
+    updates.update(msaa_env)
+""")
+                        marker = "def main(argv):"
+                        if source.count(marker) != 1:
+                            raise ValueError("Expected one launcher entry")
+                        source = source.replace(marker, gate + "\n" + marker)
+                        compile(source, member.name, "exec")
+                        payload = source.encode()
+                        member.size = len(payload)
+                        content = io.BytesIO(payload)
                     if member.name == name:
                         if content is None:
                             raise ValueError("Mod loader is not a regular file")
