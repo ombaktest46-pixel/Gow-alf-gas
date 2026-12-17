@@ -150,6 +150,11 @@ jobs:
           export GOW3_BIONIC_HEADERS="$CONDA_PREFIX"
           bash ci/setup-deps.sh "$CONDA_PREFIX"
           bash tools/android/bionic/build_deps.sh
+          if [[ -n "${ALF_WAIT_LIB:-}" ]]; then
+            dest="$PWD/.local-deps/android/bionic-prefix/lib/libalf_wait.a"
+            install -m 644 "$ALF_WAIT_LIB" "$dest"
+            export ALF_WAIT_LIB="$dest"
+          fi
           bash tools/android/bionic/build_gpu.sh
           "$GOW3_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded out/bionic/lib/libgow3gpu.so
       - name: Test FX overlay and payload patch
