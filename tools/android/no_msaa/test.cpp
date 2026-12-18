@@ -1,3 +1,5 @@
+#include "cost51.h"
+static void checkCosts();
 #include "no_msaa.h"
 #include <cassert>
 static void checkWarmSlots();
@@ -6,6 +8,7 @@ int main(int argc,char** argv) {
     assert(argc==2);
     checkWarmSlots();
     checkExp3();
+    checkCosts();
     const unsigned mode=unsigned(std::atoi(argv[1]));
     assert(alfms::mode()==mode);
     for(unsigned n:{1u,2u,4u,8u}) {
@@ -99,9 +102,38 @@ static_assert(ultra4::level(2048,2048,1)==0);
 static_assert(ultra4::level(2048,2048,4)==0);
 static_assert(ultra4::level(2048,128,9)==0);
 static_assert(ultra4::level(256,256,8)==0);
-static_assert(ultra4::level(1024,1024,10,true)==5);
-static_assert(ultra4::level(2048,2048,11,true)==6);
+static_assert(ultra4::level(512,512,10,true)==5);
+static_assert(ultra4::level(1024,1024,10,true)==6);
+static_assert(ultra4::level(2048,2048,11,true)==7);
 static_assert(ultra4::level(4096,4096,12,true)==7);
 static_assert(ultra4::level(2048,1024,6,true)==5);
 static_assert(ultra4::level(2048,2048,4,true)==0);
 static_assert(ultra4::level(128,128,8,true)==0);
+
+static void checkCosts() {
+    const char* file = std::getenv("TEST_SLOW_KEYS");
+    assert(file);
+    std::remove(file);
+    constexpr auto key = 0x123456789abcdef0ULL;
+    alf51::SlowKeys first(file);
+    assert(!first.active());
+    std::thread a([&]{ first.note(key); });
+    std::thread b([&]{ first.note(42); });
+    a.join();
+    b.join();
+    first.save();
+    assert(!first.active());
+    alf51::SlowKeys reload(file);
+    assert(reload.match(key) && reload.match(42));
+    assert(reload.priority("g_0x123456789abcdef0.key"));
+    assert(!reload.priority("g_0x123456789abcdef1.key"));
+    assert(!reload.priority("c_0x123456789abcdef0.key"));
+    assert(!reload.priority("g_0x123456789abcdef0.key.tmp"));
+    assert(!reload.priority("g_0x123456789abcdezz.key"));
+    auto* f = std::fopen(file, "wb");
+    assert(f);
+    std::fputs("truncated", f);
+    std::fclose(f);
+    assert(!alf51::SlowKeys(file).active());
+    std::remove(file);
+}

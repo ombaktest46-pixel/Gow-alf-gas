@@ -26,7 +26,7 @@ constexpr unsigned level(unsigned width,unsigned height,unsigned levels,bool low
     const unsigned small=std::min(width,height), large=std::max(width,height);
     if (small<512 || large>small*2 || levels<2) return 0;
     unsigned mip=0;
-    const unsigned limit=lowest?7:6, floor=lowest?32:64;
+    const unsigned limit=lowest?7:6, floor=lowest?16:64;
     while (mip<limit && mip+1<levels && (small>>(mip+1))>=floor) ++mip;
     return (large>>mip)<=128 ? mip : 0;
 }

@@ -1,18 +1,19 @@
 # EXP5 launcher overlay. One canonical texture value reaches the child process.
 p=home/'Profile82.kt'
+p.write_text(p.read_text().replace("alf_very_low_texture","alf51_texture"))
 edit(p,'internal val defaults82 = preset82(1) + mapOf(','''private val labDefaults = mapOf(
     "alf4_boss" to "0","alf4_titan" to "0","alf4_world" to "0",
     "alf4_hero" to "0","alf4_enemy" to "0","load_mods" to "1","alf_disable_file_mods" to "0",
     "alf_combat_fx" to "0","alf_ambient_fx" to "0","alf_sampler_cache" to "1")
 internal val defaults82 = preset82(0) + labDefaults + mapOf(
-    "alf_very_low_texture" to "4","alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1",
+    "alf51_texture" to "4","alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1",
     "alf4_hero" to "1","alf4_enemy" to "1","alf_extreme_fx" to "0",
     "alf_combat_fx" to "1","alf_ambient_fx" to "1",''')
 edit(p,'val map=mapOf("alf83_resolution"', 'val legacy=labDefaults+mapOf("alf83_resolution"')
-edit(p,'    require(map.keys==defaults82.keys)','''    val map=(legacy-"alf4_mip")+mapOf("alf_msaa" to "2","async_shaders" to "0",
-        "alf_very_low_texture" to if(legacy["alf4_mip"]=="1") "3" else legacy.getValue("alf_very_low_texture"))
+edit(p,'    require(map.keys==defaults82.keys)','''    val map=(legacy-"alf4_mip"-"alf_very_low_texture")+mapOf("alf_msaa" to "2","async_shaders" to "0",
+        "alf51_texture" to (legacy["alf51_texture"] ?: if(legacy["alf4_mip"]=="1") "3" else legacy.getValue("alf_very_low_texture")))
     require(map.keys==defaults82.keys)''')
-edit(p,'"alf_very_low_texture" to "0 1 2"','"alf_very_low_texture" to "0 1 2 3 4"')
+edit(p,'"alf51_texture" to "0 1 2"','"alf51_texture" to "0 1 2 3 4"')
 edit(p,'names="Original|Very Low|Extreme Low"','names="Original|Very Low|Extreme Low|Ultra Low|Absolute Low"')
 edit(p,'val tabs=listOf("General",','val tabs=listOf("Absolute Low","General",')
 edit(p,'mutableStateOf("General")','mutableStateOf("Absolute Low")')
@@ -27,7 +28,7 @@ edit(p,'AlfCpuAffinity.select(ctx,0)','AlfCpuAffinity.select(ctx,if(it==0) 255 e
 edit(p,'defaults82+preset82(0)','defaults82+labDefaults+preset82(0)')
 edit(p,'apply82(preset82(it))','apply82(preset82(it)+labDefaults.filterKeys { k -> k.startsWith("alf4_") })')
 edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
-            pick("Scene texture policy","alf_very_low_texture",names="Original|Very Low|Extreme Low|Ultra Low|Absolute Low")
+            pick("Scene texture policy","alf51_texture",names="Original|Very Low|Extreme Low|Ultra Low|Absolute Low")
             Text("Absolute uses smaller authored mip chains in matching WADs. Other modes use EXP4 overlays when enabled.")
             buttons(listOf("WAD mods off","WAD mods on"),if(values["load_mods"]=="1" && values["alf_disable_file_mods"]=="0") 1 else 0) {
                 apply82(mapOf("load_mods" to it.toString(),"alf_disable_file_mods" to (1-it).toString()))
@@ -35,7 +36,7 @@ edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
             toggle("Boss materials","alf4_boss")
             toggle("Titan materials","alf4_titan")
             toggle("Environment materials","alf4_world")
-            if (values["alf_very_low_texture"]=="4") {
+            if (values["alf51_texture"]=="4") {
                 toggle("Hero materials","alf4_hero")
                 toggle("Enemy materials","alf4_enemy")
             }
@@ -65,8 +66,17 @@ edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
             Text("For verified shadow, bloom, blur and SSAO patches, see Effects.")
         }
         "Effects" -> {''')
+edit(p,'    if ("alf82_limit" !in edits) return edits','''    if (edits.size==1 && edits["alf51_texture"]=="4")
+        return edits + defaults82.filterKeys { it.startsWith("alf4_") || it=="load_mods" || it=="alf_disable_file_mods" }
+    if ("alf82_limit" !in edits) return edits''')
 p=home/'HomeScreen.kt'
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5   /   ABSOLUTE LOW')
+src=p.read_text()
+row='                Row(verticalAlignment = Alignment.CenterVertically)'
+start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
+end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
+p.write_text(src[:start]+src[end:])
+edit(p,'"alf_very_low_texture" to "2", ','')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.1   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -74,12 +84,14 @@ edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.use
 edit(p,'else defaults82).filterKeys { iniValues[it].isNullOrBlank() }','else defaults82).filterKeys { fresh || iniValues[it].isNullOrBlank() }')
 # Don't allow stale duplicate INI entries to override a successful save.
 p=java/'com/gow3/android/data/Gow3Ini.kt'
+edit(p,"val lines = try {","val lines: List<String> = try {")
 edit(p,'            if (key != null && pending.containsKey(key)) {','''            if (key != null && key in updates && key !in pending) continue
             if (key != null && pending.containsKey(key)) {''')
 p=pkg/'GameActivity.java'
-edit(p,'                String level=setting("alf_very_low_texture");','''                String level=setting("alf_very_low_texture");
-                if ("3".equals(level) || "4".equals(level)) env.put("ALF4_MIP","1");
-                if ("4".equals(level)) env.put("ALF5_ABSOLUTE","1");
+shutil.copy(here/'Texture51.java',pkg)
+edit(p,'                if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);','')
+edit(p,'                String level=setting("alf_very_low_texture");','''                Texture51.configure(env, setting("alf51_texture"));
+                if ((plan70 & 4)!=0) env.put("ALF51_COST_PATH",BASE+"/slow-pipelines-51.bin");
                 for (String group : new String[]{"BOSS","TITAN","WORLD","HERO","ENEMY"}) {
                     if (mods && "1".equals(setting("alf4_"+group.toLowerCase(java.util.Locale.ROOT))))
                         env.put("ALF4_"+group,"1");
@@ -88,7 +100,7 @@ edit(p,'if ("1".equals(setting("alf_ambient_fx")))','if (mods && "1".equals(sett
 edit(p,'out.println("ALF82_COMBAT_FX requested="+setting("alf_extreme_fx")+" mods_requested="+setting("load_mods"));','''out.println("ALF82_COMBAT_FX requested="+
                         (("1".equals(setting("alf_extreme_fx")) || "1".equals(setting("alf_combat_fx")))?"1":"0")+
                         " ambient="+setting("alf_ambient_fx")+" load="+setting("load_mods")+" disabled="+setting("alf_disable_file_mods"));
-                    out.println("ALF5_REQUEST texture="+setting("alf_very_low_texture")+" boss="+setting("alf4_boss")+
+                    out.println("ALF5_REQUEST texture="+setting("alf51_texture")+" boss="+setting("alf4_boss")+
                         " titan="+setting("alf4_titan")+" hero="+setting("alf4_hero")+" enemy="+setting("alf4_enemy")+" world="+setting("alf4_world"));''')
 p=pkg/'PerfHudOverlay.java'
 edit(p,'    void alfReset() {','''    private volatile String labMip="Mip policy pending", labWad="WAD pending", labBytes="";
@@ -120,17 +132,28 @@ p=root/'android-launcher/app/src/test/java/com/gow3/android/feature/home/Profile
 edit(p,'    @Test fun independentSettings()',r'''    @Test fun absoluteProfile() {
         val f=File.createTempFile("exp5",".ini")
         try {
-            f.writeText("alf_very_low_texture=1\nalf_very_low_texture=2\n")
+            f.writeText("alf51_texture=1\nalf51_texture=2\n")
             check(Gow3Ini.write(f,defaults82))
+            check(Gow3Ini.write(f,mapOf("alf_very_low_texture" to "2")))
+            val env=mutableMapOf("GOW3_ALF_VERY_LOW_TEXTURE" to "2")
             val saved=Gow3Ini.read(f)
-            check(saved["alf_very_low_texture"]=="4" && saved["render_resolution"]=="360p")
+            val selected=changes82(emptyMap(),mapOf("alf51_texture" to "4"))
+            check(selected["load_mods"]=="1" && selected["alf4_hero"]=="1" && selected["alf4_enemy"]=="1")
+            check(saved["alf51_texture"]=="4" && saved["render_resolution"]=="360p")
             check(saved["frames_queued"]=="2" && saved["alf82_limit"]=="60")
             for(k in listOf("alf4_boss","alf4_titan","alf4_world","alf4_hero","alf4_enemy","load_mods","alf_combat_fx","alf_prewarm")) check(saved[k]=="1")
             for(i in 0..4) {
-                val m=defaults82+("alf_very_low_texture" to i.toString())
+                val m=defaults82+("alf51_texture" to i.toString())
                 val data=m.entries.joinToString("\n","ALF82\n"){it.key+"="+it.value}
                 check(parse82(data)==m)
-                check(parse82(data+"\nalf4_mip=1")["alf_very_low_texture"]=="3")
+                val old=data.replace("alf51_texture","alf_very_low_texture")
+                check(parse82(old)==m)
+                check(parse82(old+"\nalf4_mip=1")["alf51_texture"]=="3")
+                check(parse82(data+"\nalf_very_low_texture=2\nalf4_mip=1")==m)
+                ro.cobrabm.fexdroid.Texture51.configure(env,m["alf51_texture"])
+                check(env["ALF51_TEXTURE"]==i.toString())
+                check(env["GOW3_ALF_VERY_LOW_TEXTURE"]==if(i in 1..2) i.toString() else null)
+                check(("ALF4_MIP" in env)==(i>=3) && ("ALF5_ABSOLUTE" in env)==(i==4))
             }
         } finally { f.delete() }
     }

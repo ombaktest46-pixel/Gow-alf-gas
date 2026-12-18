@@ -17,7 +17,7 @@ class Materials(unittest.TestCase):
             self.assertIs(ns['extend_layers'](None,None,layers,child=None,mod_files=None,game_path=None),layers)
 
     def test_dimensions(self):
-        for side in [1024,2048]:
+        for side in [512,1024,2048]:
             d=bytearray(204)
             d[:6]=b'\x07\0\x01\0TX'
             d[76:84]=b'DDS |\0\0\0'
@@ -59,7 +59,8 @@ class Materials(unittest.TestCase):
             for name,(role,hashes,names) in ns['ABSOLUTE'].items():
                 source=game/prefix/name
                 if name=='OLY100.WAD':
-                    source=next(p/prefix/name for k,p in layers if k.startswith('ALF FX') and (p/prefix/name).is_file())
+                    self.assertFalse(any(k=='ALF FX '+name for k,_ in layers))
+                    source=Path(d)/'alf-fx-v1'/(name+'-'+ns['digest'](source))/prefix/name
                 target=root/prefix/name
                 key=ns['digest'](source)
                 self.assertEqual(ns['digest'](target),hashes[key])
@@ -73,7 +74,7 @@ class Materials(unittest.TestCase):
                             saved+=x[3]-y[3]
                         else: self.assertEqual(x,y)
             print('ABSOLUTE',changed,saved)
-            self.assertEqual(changed,210)
+            self.assertEqual(changed,461)
             weapon='R_W_EXPLOSIVE5.WAD'
             self.assertEqual(ns['digest'](root/prefix/weapon),
                 ns['SPECS'][weapon][1][ns['digest'](game/prefix/weapon)])
@@ -97,7 +98,8 @@ class Materials(unittest.TestCase):
                     if 'ALF4_'+role not in flags: continue
                     source=game/prefix/name
                     if group=='STACK' and name=='OLY100.WAD':
-                        source=layers[0][1]/prefix/name
+                        self.assertFalse(any(k=='ALF FX '+name for k,_ in layers))
+                        source=Path(d)/'alf-fx-v1'/(name+'-'+ns['digest'](source))/prefix/name
                     target=root/prefix/name
                     key=ns['digest'](source)
                     self.assertEqual(ns['digest'](target),hashes[key])
