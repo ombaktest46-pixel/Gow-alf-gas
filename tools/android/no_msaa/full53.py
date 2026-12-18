@@ -47,4 +47,16 @@ edit('''            const bool allow=target && scene && cb_descs[0].first && fil
                     ultra4::reject(ultra4::Reason::incompatible_layout);
                 else ultra4::reject(ultra4::Reason::unknown);
             }''')
+# Restore the proven scene-sampler path for every preset. A shared stage can
+# contain an unrelated small/single-level image; it must not veto all samplers.
+# Preserve guest min/max, depth, unnormalized, clip and framebuffer guards.
+edit('''        int coarse=alf_scene && filtered ? alf_texture_level : 0;
+        if (ultra) {''','''        int coarse=alf_scene && filtered ? alf_texture_level : 0;
+        if (ultra4::requested()) {''')
+edit('''            const unsigned target=unsigned(std::clamp(ssharp.MaxLod(),0.f,float(material_mip)));''','''            const unsigned target=ultra4::actual(ultra4::requested(),ssharp.MaxLod(),ssharp.MinLod());''')
+edit('''            const bool mip_eligible=filtered || (ultra4::absolute() && !sampler.is_depth &&
+                ssharp.mip_filter!=AmdGpu::MipFilter::None);''','''            const bool mip_eligible=filtered || (ultra && !sampler.is_depth &&
+                ssharp.mip_filter!=AmdGpu::MipFilter::None);''')
+edit('''            const bool allow=target && scene && cb_descs[0].first && mip_eligible &&''','''            const bool allow=target && scene && cb_descs[0].first && !stage.images.empty() && mip_eligible &&''')
+edit('''    if (ultra) ultra4::record(stage.samplers.size(),raised,high,highest);''','''    if (ultra4::requested()) ultra4::record(stage.samplers.size(),raised,high,highest);''')
 p.write_text(s)

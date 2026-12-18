@@ -141,3 +141,5 @@ static void checkCosts() {
     assert(!alf51::SlowKeys(file).active());
     std::remove(file);
 }
+
+static_assert(ultra4::requested(0)==0 && ultra4::requested(1)==2 && ultra4::requested(2)==4 && ultra4::requested(3)==5 && ultra4::requested(4)==7);

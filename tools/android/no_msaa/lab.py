@@ -14,7 +14,7 @@ edit(p,'    require(map.keys==defaults82.keys)','''    val map=(legacy-"alf4_mip
         "alf51_texture" to (legacy["alf51_texture"] ?: if(legacy["alf4_mip"]=="1") "3" else legacy.getValue("alf_very_low_texture")))
     require(map.keys==defaults82.keys)''')
 edit(p,'"alf51_texture" to "0 1 2"','"alf51_texture" to "0 1 2 3 4"')
-edit(p,'names="Original|Very Low|Extreme Low"','names="Original|Very Low|Extreme Low|Ultra Low|Absolute Low"')
+edit(p,'names="Original|Very Low|Extreme Low"','names="Original|Low mip 2|Extreme Low mip 4|Ultra Low mip 5|Absolute Low mip 7"')
 edit(p,'val tabs=listOf("General",','val tabs=listOf("Absolute Low","General",')
 edit(p,'mutableStateOf("General")','mutableStateOf("Absolute Low")')
 edit(p,'    Text("Changes apply on the next game launch. Swipe for more options.")','''    Button(enabled=enabled,onClick={
@@ -28,8 +28,8 @@ edit(p,'AlfCpuAffinity.select(ctx,0)','AlfCpuAffinity.select(ctx,if(it==0) 255 e
 edit(p,'defaults82+preset82(0)','defaults82+labDefaults+preset82(0)')
 edit(p,'apply82(preset82(it))','apply82(preset82(it)+labDefaults.filterKeys { k -> k.startsWith("alf4_") })')
 edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
-            pick("Scene texture policy","alf51_texture",names="Original|Very Low|Extreme Low|Ultra Low|Absolute Low")
-            Text("Absolute uses smaller authored mip chains in matching WADs. Other modes use EXP4 overlays when enabled.")
+            pick("Scene texture policy","alf51_texture",names="Original|Low mip 2|Extreme Low mip 4|Ultra Low mip 5|Absolute Low mip 7")
+            Text("Mip targets 2 / 4 / 5 / 7. Actual sampler range and image mips may limit results. WAD changes remain hash-verified.")
             buttons(listOf("WAD mods off","WAD mods on"),if(values["load_mods"]=="1" && values["alf_disable_file_mods"]=="0") 1 else 0) {
                 apply82(mapOf("load_mods" to it.toString(),"alf_disable_file_mods" to (1-it).toString()))
             }
@@ -63,7 +63,7 @@ edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
             }
             toggle("Mute two decorative steam / spark textures","alf_ambient_fx")
             Text("Unavailable • Titan mesh LOD, draw distance, object removal, animation edits and percentage particle removal. No verified data for independent blood, trails, explosions, dust, debris, haze, water reflections or distortion.")
-            Text("For verified shadow, bloom, blur and SSAO patches, see Effects.")
+            Text("For verified shadow, bloom, blur and SSAO patches, see Effects. Choose each independently.")
         }
         "Effects" -> {''')
 edit(p,'    if ("alf82_limit" !in edits) return edits','''    if (edits.size==1 && edits["alf51_texture"]=="4")
@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.3   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.4   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -168,3 +168,36 @@ edit(pkg/'PerfHudOverlay.java','                    alfWad=String.format','''   
                     if (alfMounted>0 && stats.group(2).equals(built5.get(normalized5))) read5.add(normalized5);
                     alfWad=String.format''')
 edit(pkg/'PerfHudOverlay.java','alfDisplay[14]=labWad;', 'alfDisplay[14]=labWad+" read "+read5.size();')
+
+# Independent controls in the existing Effects and HUD tabs. HUD preference is UI-only.
+p=home/'Profile82.kt'
+edit(p,'            toggle("Reduce verified weapon smoke with WAD mods","alf_extreme_fx")','''            toggle("Reduce verified weapon smoke","alf_combat_fx")
+            toggle("Reduce verified decorative steam and sparks","alf_ambient_fx")
+            toggle("Legacy extreme FX override","alf_extreme_fx")
+            Button(enabled=enabled,onClick={apply82(off82.associateWith{"1"}+mapOf(
+                "alf_extreme_fx" to "0","alf_combat_fx" to "1","alf_ambient_fx" to "1",
+                "load_mods" to "1","alf_disable_file_mods" to "0"))}) { Text("Minimum verified effects") }
+            Text("Emitter count, trails, blood, destruction, mesh and reflection overrides are not verified.")''')
+edit(p,'        "HUD" -> toggle("Queue, frame times and memory diagnostics","alf81_trace")','''        "HUD" -> {
+            val hudPrefs=ctx.getSharedPreferences("gow3",0)
+            var complete by remember { mutableStateOf(hudPrefs.getBoolean("alf54_hud_complete",false)) }
+            Text("Performance HUD layout")
+            buttons(listOf("Simple","Complete"),if(complete) 1 else 0) { i ->
+                complete=i==1
+                hudPrefs.edit().putBoolean("alf54_hud_complete",complete).apply()
+            }
+            Text("Simple: FPS, CPU, GPU. Complete: all diagnostics. Tap the HUD in game to switch.")
+            toggle("Queue, frame times and memory diagnostics","alf81_trace")
+        }''')
+p=pkg/'PerfHudOverlay.java'
+edit(p,'    private String[] alfRows() {','''    private boolean complete54() { return prefs.getBoolean("alf54_hud_complete",false); }
+    private String[] alfRows() {
+        if (!complete54()) return new String[0];''')
+edit(p,'lineH*17+padPx*3','lineH*(complete54()?17:2)+padPx*3')
+edit(p,'    private boolean dragging;','    private boolean dragging;\n    private float tapX54,tapY54;')
+edit(p,'                dragging = true;\n                grabDx','                dragging = true;\n                tapX54=e.getX(); tapY54=e.getY();\n                grabDx')
+edit(p,'                // Dragging snaps to one of the nine user-requested anchor points.','''                if (Math.abs(e.getX()-tapX54)<8*density && Math.abs(e.getY()-tapY54)<8*density) {
+                    prefs.edit().putBoolean("alf54_hud_complete",!complete54()).apply();
+                    updateMetrics(); alignToAnchor(); invalidate(); return true;
+                }
+                // Dragging snaps to one of the nine user-requested anchor points.''')
