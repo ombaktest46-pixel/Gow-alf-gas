@@ -16,6 +16,7 @@ if mode == 'native':
     if variant=="lab":
         shutil.copy(here/"ultra.h",root/"gpu/shadps4/video_core/renderer_vulkan")
         subprocess.run(["git","apply",str(here/"ultra.patch")],cwd=root,check=True)
+        subprocess.run(["git","apply",str(here/"absolute.patch")],cwd=root,check=True)
     sys.exit()
 assert mode == 'launcher'
 java=root/'android-launcher/app/src/main/java'

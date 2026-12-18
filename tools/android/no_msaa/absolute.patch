@@ -1,0 +1,144 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index c4ca3205..ebb34b09 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -2744,20 +2744,21 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+     }
+     // Restrict the lab sampler to opaque, depth-writing scene materials.
+     // Use the already fetched descriptors on both memo hits and misses.
+-    unsigned material_mip = ultra4::enabled() && !on_helper &&
++    const bool absolute=ultra4::absolute();
++    unsigned material_mip = ultra4::enabled() &&
+         stage.sw_stage==Shader::SwStage::Fragment && !stage.samplers.empty() &&
+-        Regs().depth_control.depth_write_enable && !Regs().blend_control[0].enable ? 6 : 0;
++        Regs().depth_control.depth_write_enable && !Regs().blend_control[0].enable ? (absolute ? 7 : 6) : 0;
+     const auto consider = [&](u32 index, const AmdGpu::Image& img) {
+         const auto& res=stage.images[index];
+         const auto fmt=img.GetDataFmt();
+         if (res.is_written || res.is_atomic || res.is_depth || res.is_array || res.needs_native ||
+             !img.Address() || img.base_level || img.GetType()!=AmdGpu::ImageType::Color2D ||
+-            (fmt!=AmdGpu::DataFormat::FormatBc1 && fmt!=AmdGpu::DataFormat::FormatBc5 &&
++            (fmt!=AmdGpu::DataFormat::FormatBc1 && fmt!=AmdGpu::DataFormat::FormatBc3 && fmt!=AmdGpu::DataFormat::FormatBc5 &&
+              fmt!=AmdGpu::DataFormat::FormatBc7)) {
+             material_mip=0;
+             return;
+         }
+-        material_mip=std::min(material_mip,ultra4::level(img.width+1,img.height+1,img.NumLevels()));
++        material_mip=std::min(material_mip,ultra4::level(img.width+1,img.height+1,img.NumViewLevels(false),absolute));
+     };
+     const u64 direct_generation = direct ? texture_cache.RegistryGeneration() : 0;
+     if (!on_helper && BindTexturesFromSet(stage, prepared, direct ? &*direct : nullptr,
+@@ -3059,6 +3060,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+ 
+ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* prepared,
+                               Shader::Backend::Bindings& binding, u32& write_index, unsigned material_mip) {
++    if (stage.samplers.empty()) return;
+     static const bool mip_opt=[] {
+         const char* opt=std::getenv("GOW3_UB2_TEXTURE_LOD");
+         return opt&&opt[0]=='1';
+@@ -3067,6 +3069,11 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
+         const char* opt=std::getenv("GOW3_ALF_VERY_LOW_TEXTURE");
+         const int level=opt && opt[0]=='2' && opt[1]=='\0' ? 4 :
+             (opt && opt[0]=='1' && opt[1]=='\0' ? 2 : 0);
++        if (ultra4::enabled()) {
++            std::printf("ALF texture policy: %s (scene clamps, see ALF_EXP4_MIP for actual bindings)\n",
++                        ultra4::absolute() ? "Absolute Low" : "Ultra Low");
++            return 0;
++        }
+         std::printf("ALF texture mode: %s (minimum mip target %d)\n", level==4 ? "Extreme Low" : level==2 ? "Very Low" : "Original", level);
+         return level;
+     }();
+@@ -3078,6 +3085,11 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
+     // Allow the explicit Alf quality override for depth-tested color scene
+     // draws even when the spatial upscaler is active. No compute or depth samplers.
+     const bool alf_scene=alf_texture_level>0 && scene && cb_descs[0].first;
++    const bool ultra=ultra4::enabled();
++    unsigned raised=0, highest=0, high=0;
++    // One critical section covers all descriptors of this stage. GC uses
++    // the same lock, including memo invalidation and retirement.
++    const auto batch=texture_cache.BeginSamplerBatch();
+     for (u32 sampler_index = 0; sampler_index < stage.samplers.size(); ++sampler_index) {
+         const auto& sampler = stage.samplers[sampler_index];
+         auto ssharp =
+@@ -3086,18 +3098,19 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
+             ssharp.mip_filter!=AmdGpu::MipFilter::None &&
+             ssharp.xy_min_filter!=AmdGpu::Filter::Point;
+         int coarse=alf_scene && filtered ? alf_texture_level : 0;
+-        if (ultra4::enabled()) {
++        if (ultra) {
+             const bool allow=material_mip && scene && cb_descs[0].first && filtered &&
+                 !ssharp.force_unnormalized.Value() && ssharp.MaxLod()>=float(material_mip) &&
+                 ssharp.MinLod()<float(material_mip);
+             coarse=allow ? int(material_mip) : 0;
+             if (allow) {
+-                ultra4::bindings.fetch_add(1,std::memory_order_relaxed);
+-                if (material_mip>=5) ultra4::high.fetch_add(1,std::memory_order_relaxed);
+-            } else ultra4::skipped.fetch_add(1,std::memory_order_relaxed);
++                ++raised;
++                high+=material_mip>=5;
++                highest=material_mip;
++            }
+         }
+-        const float texture_bias=coarse ? float(coarse) : (world && filtered ? 0.5f : 0.0f);
+-        const auto vk_sampler = texture_cache.GetSampler(ssharp, Regs().ta_bc_base,
++        const float texture_bias=ultra ? 0.0f : coarse ? float(coarse) : (world && filtered ? 0.5f : 0.0f);
++        const auto vk_sampler = texture_cache.GetSampler(batch,ssharp, Regs().ta_bc_base,
+             sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias,
+             coarse);
+         image_infos.emplace_back(vk_sampler, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
+@@ -3109,6 +3122,7 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
+         set_write.descriptorType = vk::DescriptorType::eSampler;
+         set_write.pImageInfo = &image_infos.back();
+     }
++    if (ultra) ultra4::record(stage.samplers.size(),raised,high,highest);
+ }
+ 
+ Rasterizer::BeginSignature Rasterizer::MakeBeginSignature(const GraphicsPipeline* pipeline) const {
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index 6814c5e8..b3944db7 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1572,14 +1572,15 @@ void TextureCache::RefreshImage(Image& image) {
+     runtime.UploadImage(&image, buffer, image_copies);
+ }
+ 
+-vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
++vk::Sampler TextureCache::GetSampler(const std::unique_lock<std::mutex>& batch,
++                                     const AmdGpu::Sampler& sampler,
+                                      AmdGpu::BorderColorBuffer border_color_base,
+                                      const bool is_depth, float extra_lod_bias, int alf_coarse) {
+     // Compare and plain uses of one S# need separate samplers; so do extra LOD biases.
+     const u64 hash = HashCombine(HashCombine(XXH3_64bits(&sampler, sizeof(sampler)), is_depth),
+                                  u64(std::bit_cast<u32>(extra_lod_bias)) | (u64(alf_coarse) << 32));
+ 
+-    std::scoped_lock lock{samplers_mutex};
++    ASSERT(batch.owns_lock() && batch.mutex()==&samplers_mutex);
+     const bool memo_enabled = scheduler.Ub2BindingMemoEnabled();
+     auto& memo = sampler_memo[hash % AlfSamplerSlots()];
+     const u32 bias_bits = std::bit_cast<u32>(extra_lod_bias);
+@@ -1598,7 +1599,7 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
+     const auto [it, new_sampler] = samplers.try_emplace(hash, instance, sampler, border_color_base,
+                                                         is_depth, extra_lod_bias, alf_coarse);
+     if (new_sampler) {
+-        samplers.at(hash).lru_id = sampler_lru_cache.Insert(hash, gc_tick);
++        it->second.lru_id = sampler_lru_cache.Insert(hash, gc_tick);
+     } else {
+         sampler_lru_cache.Touch(it->second.lru_id, gc_tick);
+     }
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.h b/gpu/shadps4/video_core/texture_cache/texture_cache.h
+index 2b898738..ffd40119 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.h
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.h
+@@ -232,7 +232,11 @@ public:
+ 
+     /// Retrieves the sampler that matches the provided S# descriptor.
+     /// extra_lod_bias: gow3, added to the S#'s bias (reduced scene rendering).
+-    [[nodiscard]] vk::Sampler GetSampler(const AmdGpu::Sampler& sampler,
++    [[nodiscard]] std::unique_lock<std::mutex> BeginSamplerBatch() {
++        return std::unique_lock<std::mutex>{samplers_mutex};
++    }
++    [[nodiscard]] vk::Sampler GetSampler(const std::unique_lock<std::mutex>& batch,
++                                         const AmdGpu::Sampler& sampler,
+                                          AmdGpu::BorderColorBuffer border_color_base,
+                                          bool is_depth, float extra_lod_bias = 0.0f, int alf_coarse = 0);
+ 
