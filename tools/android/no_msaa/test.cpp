@@ -143,3 +143,15 @@ static void checkCosts() {
 }
 
 static_assert(ultra4::requested(0)==0 && ultra4::requested(1)==2 && ultra4::requested(2)==4 && ultra4::requested(3)==5 && ultra4::requested(4)==7);
+
+#include "upload57.h"
+static_assert(alf57::wave(0,64,0)==32);
+static_assert(alf57::wave(0,32,2)==16);
+static_assert(alf57::wave(0,32,3)==8);
+static_assert(alf57::wave(16,32,3)==16);
+static_assert(!alf57::drain(0,64,16) && alf57::drain(16,1,16));
+static_assert(!alf57::drain(8,8,16) && alf57::drain(8,9,16));
+static_assert(alf57::narrowBlock(false,false,false,1,64,4096,8192,16384));
+static_assert(!alf57::narrowBlock(true,false,false,1,64,4096,8192,16384));
+static_assert(!alf57::narrowBlock(false,false,false,1,128,1,8192,16384));
+static_assert(!alf57::narrowBlock(false,false,false,2,128,4096,8192,16384));

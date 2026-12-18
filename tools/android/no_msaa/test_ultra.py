@@ -40,6 +40,30 @@ class Materials(unittest.TestCase):
             self.assertIn('BAD.WAD',report['errors'])
             self.assertEqual(report['scene_coverage'],'unverified')
 
+    def test_exp57_repack(self):
+        import expand57
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            data=bytearray(204)
+            data[:6]=b'\x07\0\x01\0TX'
+            data[76:84]=b'DDS |\0\0\0'
+            data[160:164]=b'DXT1'
+            struct.pack_into('<5I',data,88,512,512,0,0,9)
+            content=bytes(data)+b''.join(bytes((((512>>i)+3)//4)**2*8) for i in range(9))
+            def rec(kind,name,payload):
+                return struct.pack('<II',kind,len(payload))+name.encode()+bytes(56-len(name))+payload+bytes(-len(payload)%16)
+            other=rec(1,'SCRIPT',b'keep this unchanged')
+            source=folder/'source.wad'; dest=folder/'dest.wad'
+            source.write_bytes(rec(0xd0001,'TX',content)+other)
+            seeds={expand57.fingerprint('TX',content):5}
+            self.assertEqual(expand57.repack(source,dest,seeds,ns),1)
+            self.assertLess(dest.stat().st_size,source.stat().st_size)
+            self.assertTrue(dest.read_bytes().endswith(other))
+            source.write_bytes(rec(0xd0001,'TX',content)*2)
+            self.assertEqual(expand57.repack(source,folder/'duplicate.wad',seeds,ns),0)
+            source.write_bytes(rec(0xd0001,'TX',content[:-1]+b'X'))
+            self.assertEqual(expand57.repack(source,folder/'changed.wad',seeds,ns),0)
+
     def test_off(self):
         layers=[]
         with patch.dict(os.environ,{},clear=True):
