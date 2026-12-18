@@ -108,7 +108,11 @@ static_assert(ultra4::level(2048,2048,11,true)==7);
 static_assert(ultra4::level(4096,4096,12,true)==7);
 static_assert(ultra4::level(2048,1024,6,true)==5);
 static_assert(ultra4::level(2048,2048,4,true)==0);
-static_assert(ultra4::level(128,128,8,true)==0);
+static_assert(ultra4::level(128,128,8,true)==3);
+static_assert(ultra4::level(256,256,8,true)==4);
+static_assert(ultra4::level(64,64,7,true)==0);
+static_assert(ultra4::level(128,128,1,true)==0);
+static_assert(ultra4::level(256,32,8,true)==0);
 
 static void checkCosts() {
     const char* file = std::getenv("TEST_SLOW_KEYS");

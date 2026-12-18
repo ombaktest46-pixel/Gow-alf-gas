@@ -24,11 +24,17 @@ inline bool absolute() {
 // Avoid arrays, non-normalized reads, single-level atlases and narrow strips.
 constexpr unsigned level(unsigned width,unsigned height,unsigned levels,bool lowest=false) {
     const unsigned small=std::min(width,height), large=std::max(width,height);
-    if (small<512 || large>small*2 || levels<2) return 0;
+    if (small<(lowest?128u:512u) || large>small*2 || levels<2) return 0;
     unsigned mip=0;
     const unsigned limit=lowest?7:6, floor=lowest?16:64;
     while (mip<limit && mip+1<levels && (small>>(mip+1))>=floor) ++mip;
     return (large>>mip)<=128 ? mip : 0;
+}
+enum class Reason : unsigned { no_mip, format_unsupported, ui_protected, cutscene_video,
+    render_target, incompatible_layout, character_exception, unknown, count };
+inline std::atomic<unsigned> reasons[static_cast<unsigned>(Reason::count)]{};
+inline void reject(Reason reason) {
+    if (enabled()) reasons[static_cast<unsigned>(reason)].fetch_add(1,std::memory_order_relaxed);
 }
 inline std::atomic<unsigned> bindings{}, high{}, skipped{};
 inline std::atomic<unsigned> maxClamp{}, lockSavings{};
@@ -45,5 +51,8 @@ inline void report() {
     const auto n=bindings.exchange(0), h=high.exchange(0), s=skipped.exchange(0);
     std::fprintf(stderr,"ALF_EXP4_MIP bound=%u mip5plus=%u fallback=%u max_clamp=%u locks_avoided=%u absolute=%d\n",
                  n,h,s,maxClamp.exchange(0),lockSavings.exchange(0),int(absolute()));
+    std::fprintf(stderr,"ALF53_FALLBACK no_mip=%u format_unsupported=%u ui_protected=%u cutscene_video=%u render_target=%u incompatible_layout=%u character_exception=%u unknown=%u applied=%u\n",
+        reasons[0].exchange(0),reasons[1].exchange(0),reasons[2].exchange(0),reasons[3].exchange(0),
+        reasons[4].exchange(0),reasons[5].exchange(0),reasons[6].exchange(0),reasons[7].exchange(0),n);
 }
 }

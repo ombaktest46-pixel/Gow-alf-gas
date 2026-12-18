@@ -20,10 +20,10 @@ edit(p,'mutableStateOf("General")','mutableStateOf("Absolute Low")')
 edit(p,'    Text("Changes apply on the next game launch. Swipe for more options.")','''    Button(enabled=enabled,onClick={
         if(ro.cobrabm.fexdroid.AlfCpuAffinity.select(ctx,255)) apply82(defaults82)
         else note("Could not save CPU selection")
-    }) { Text("Apply Absolute Low") }
+    }) { Text("Apply FULL GAME ABSOLUTE LOW") }
     Text("360p • 60 Hz • queue 2 • restart game to apply")
-    Text(if(defaults82.all { ini[it.key]==it.value }) "Absolute Low settings saved" else "Custom settings")''')
-edit(p,'ALF SD870 Gameplay Performance • 540p / 60 • 2 frames','Absolute Low • 360p / 60 • 2 frames')
+    Text(if(defaults82.all { ini[it.key]==it.value }) "Full Game Absolute Low settings saved (runtime verification required)" else "Custom settings")''')
+edit(p,'ALF SD870 Gameplay Performance • 540p / 60 • 2 frames','FULL GAME ABSOLUTE LOW • 360p / 60 • 2 frames')
 edit(p,'AlfCpuAffinity.select(ctx,0)','AlfCpuAffinity.select(ctx,if(it==0) 255 else 0)')
 edit(p,'defaults82+preset82(0)','defaults82+labDefaults+preset82(0)')
 edit(p,'apply82(preset82(it))','apply82(preset82(it)+labDefaults.filterKeys { k -> k.startsWith("alf4_") })')
@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.1   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.3   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)

@@ -11,6 +11,35 @@ exec(fx+'\n'+lab,ns)
 targets=ns['ULTRA']
 
 class Materials(unittest.TestCase):
+    def test_global_audit(self):
+        import audit53
+        with tempfile.TemporaryDirectory() as d:
+            folder=Path(d)
+            data=bytearray(204)
+            data[:6]=b'\x07\0\x01\0TX'
+            data[76:84]=b'DDS |\0\0\0'
+            data[160:164]=b'DXT1'
+            side=512
+            levels=side.bit_length()-1
+            struct.pack_into('<5I',data,88,side,side,0,0,levels)
+            content=bytes(data)+b''.join(bytes((((side>>i)+3)//4)**2*8) for i in range(levels))
+            def rec(payload):
+                return struct.pack('<II',0xd0001,len(payload))+b'TX'+bytes(54)+payload+bytes(-len(payload)%16)
+            source=folder/'KNOWN.WAD'
+            source.write_bytes(rec(content))
+            (folder/'NEW.WAD').write_bytes(rec(content))
+            (folder/'CHANGED.WAD').write_bytes(rec(content[:-1]+b'X'))
+            (folder/'DUP.WAD').write_bytes(rec(content)*2)
+            (folder/'BAD.WAD').write_bytes(b'x')
+            context=dict(ns)
+            context['ABSOLUTE']={'KNOWN.WAD':('WORLD',{ns['digest'](source):'unused'},['TX'])}
+            report=audit53.audit(folder,context)
+            self.assertEqual(report['inventory'],5)
+            self.assertEqual(report['candidate_wads'],2)
+            self.assertEqual(report['candidate_textures'],2)
+            self.assertIn('BAD.WAD',report['errors'])
+            self.assertEqual(report['scene_coverage'],'unverified')
+
     def test_off(self):
         layers=[]
         with patch.dict(os.environ,{},clear=True):

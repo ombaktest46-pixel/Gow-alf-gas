@@ -730,6 +730,15 @@ def extend_layers(game,out,layers,*,child,mod_files,game_path):
         for rel,path in mod_files(layer,game):
             overrides[game_path(rel,flat).as_posix().casefold()] = path
     result = list(result)
+    coverage = dict(HERO=0, ENEMY=0, BOSS=0, TITAN=0, WORLD=0)
+    patched = saved = 0
+    folder = game
+    for part in prefix.parts:
+        folder = child(folder,part)
+    try:
+        inventory = sum(p.is_file() and p.suffix.casefold()=='.wad' for p in folder.iterdir())
+    except OSError:
+        inventory = -1
     for name,(group,hashes,names) in targets.items():
         rel = prefix/name
         try:
@@ -767,7 +776,13 @@ def extend_layers(game,out,layers,*,child,mod_files,game_path):
                           if not (label == fx_name and base/rel == source)]
                 print(f'ALF51_COMBINED wad={name} fx=1 materials={len(names)}',file=sys.stderr)
             result.append(('ALF4_'+group+'_'+name,root))
+            coverage[group] += len(names)
+            patched += 1
+            saved += source.stat().st_size-dest.stat().st_size
             print(f'ALF_EXP4_WAD verified={name} group={group} size={dest.stat().st_size} trim={shift} textures={len(names)} saved={source.stat().st_size-dest.stat().st_size}',file=sys.stderr)
         except (OSError, ValueError, struct.error) as error:
             print(f'ALF_EXP4_WAD skipped={name} reason={error}',file=sys.stderr)
+    print('ALF53_COVERAGE inventory={} verified_wads={} textures={} hero={} enemy={} boss={} titan={} world={} bytes_saved={} scene_coverage=unverified'.format(
+        inventory, patched, sum(coverage.values()), coverage['HERO'], coverage['ENEMY'], coverage['BOSS'],
+        coverage['TITAN'], coverage['WORLD'], saved), file=sys.stderr)
     return result
