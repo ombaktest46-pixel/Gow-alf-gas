@@ -155,3 +155,11 @@ static_assert(alf57::narrowBlock(false,false,false,1,64,4096,8192,16384));
 static_assert(!alf57::narrowBlock(true,false,false,1,64,4096,8192,16384));
 static_assert(!alf57::narrowBlock(false,false,false,1,128,1,8192,16384));
 static_assert(!alf57::narrowBlock(false,false,false,2,128,4096,8192,16384));
+
+#include "queue60.h"
+static_assert(alf60stable::queue(2,1,3,true)==2);
+static_assert(alf60stable::queue(3,1,3,true)==3);
+static_assert(alf60stable::queue(3,2,2,false)==2);
+static_assert(alf60stable::queue(0,3,3,true)==1);
+static_assert(alf60stable::queue(0,3,2,false)==2);
+static_assert(alf60stable::queue(2,0,0,false)==1);

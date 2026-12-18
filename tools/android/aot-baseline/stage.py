@@ -198,8 +198,12 @@ def patched_trace(data, script):
                         env_anchor = b'eval "$launch_env"'
                         if original.count(env_anchor) != 1:
                             raise ValueError("Unexpected launch environment anchor")
-                        safety = (b'\nexport GOW3_STALE_READBACK=0 GOW3_ASYNC_SHADERS=0\n'
-                                  b'echo "ALF56_EFFECTIVE stale=$GOW3_STALE_READBACK deferred=${GOW3_DEFERRED_READBACK:-unknown} async=$GOW3_ASYNC_SHADERS"\n')
+                        safety = (b'\nexport GOW3_STALE_READBACK=0 GOW3_ASYNC_SHADERS=0 GOW3_DEFERRED_READBACK=1\n'
+                                  b'export GOW3_TEXTURE_HELPER=0 GOW3_GPU_PROFILE=0 ALF59_SUBMIT_THROUGHPUT=0\n'
+                                  b'export GOW3_ALF_SUBMIT_LIMIT=1 GOW3_VK_POLL_EACH_SUBMIT=0 GOW3_ALF81_TRACE=1\n'
+                                  b'unset GOW3_PERF_DIAG GOW3_FRAME_STATS\n'
+                                  b'echo "ALF60_EFFECTIVE stale=0 deferred=1 async=0 helper=0 gpu_profile=0 throughput=0 submit_cap=4 detail_diag=0 queue=${ALF82_QUEUE:-auto} low=${ALF82_LOW:-0}"\n'
+                                  b'echo "ALF56_EFFECTIVE stale=$GOW3_STALE_READBACK deferred=$GOW3_DEFERRED_READBACK async=$GOW3_ASYNC_SHADERS"\n')
                         original = original.replace(env_anchor, env_anchor + safety)
                         content = original.replace(anchor, insertion + anchor)
                         member.size = len(content)
