@@ -5,7 +5,7 @@ edit(p,'internal val defaults82 = preset82(1) + mapOf(','''private val labDefaul
     "alf4_boss" to "0","alf4_titan" to "0","alf4_world" to "0",
     "alf4_hero" to "0","alf4_enemy" to "0","load_mods" to "1","alf_disable_file_mods" to "0",
     "alf_combat_fx" to "0","alf_ambient_fx" to "0","alf_sampler_cache" to "1",
-    "alf56_wad_full" to "1")
+    "alf56_wad_full" to "1","alf59_helper" to "0","alf59_gpu_profile" to "0","alf59_throughput" to "0")
 internal val defaults82 = preset82(0) + labDefaults + mapOf(
     "alf51_texture" to "4","alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1",
     "alf4_hero" to "1","alf4_enemy" to "1","alf_extreme_fx" to "0",
@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.8   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.9   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -318,7 +318,7 @@ edit(p,'pText.setTypeface(Typeface.MONOSPACE);','pText.setTypeface(Typeface.crea
 
 # Explicit safety policy at startup; native environment is authoritative.
 p=home/'Profile82.kt'
-edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP5.8. Restart to apply.")')
+edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP5.9. Restart to apply.")')
 
 # Last writer of CPU settings must be the user's independent toggles, not
 # the legacy adaptive plan which used to re-enable role splitting.
@@ -342,6 +342,7 @@ edit(p,'            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 Mi
                     "alf82_mode" to "2","frames_queued" to "2","alf82_pacing" to "1",
                     "alf82_smooth" to "1","alf82_low" to "0","alf_adaptive" to "1",
                     "alf_role_split" to "1","alf_cpu_batch" to "1","alf82_upload" to "32",
+                    "alf59_helper" to "0","alf59_gpu_profile" to "0","alf59_throughput" to "1",
                     "alf82_pool" to "16","alf82_cache" to "1","alf_prewarm" to "1",
                     "async_shaders" to "0","deferred_readback" to "1","stale_readback" to "0",
                     "alf51_texture" to "4","alf56_wad_full" to "1","load_mods" to "1",
@@ -351,3 +352,24 @@ edit(p,'            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 Mi
             Text("60 is a target, not guaranteed. GpuComm keeps the permitted fast tier with role balancing enabled. Compare role balancing off if stutter persists.")''')
 edit(p,'            toggle("Role balancing","alf_role_split")','''            toggle("Role balancing (keep GpuComm fast tier)","alf_role_split")
             Text("Role balancing OFF is independent of Adaptive GpuComm.")''')
+
+# Keep existing defaults in one place. Fresh installs and FULL GAME ABSOLUTE
+# LOW both enable the previously optional command-batching path.
+p=home/'Profile82.kt'
+edit(p,'"alf_role_split" to "1","alf_cpu_batch" to "0"','"alf_role_split" to "1","alf_cpu_batch" to "1"')
+edit(p,'            toggle("Command batching","alf_cpu_batch")','''            toggle("Command batching","alf_cpu_batch")
+            toggle("Experimental submission throughput (bounded)","alf59_throughput")
+            Text("Keeps up to 6 pending submissions only when pressure is zero and submit latency is low. Turn OFF if device loss recurs.")
+            toggle("Parallel texture helper (compatible backend only)","alf59_helper")
+            Text("Dense arena / A6xx fallback remains serial for safety. The helper is not a forced multi-thread mode.")
+            toggle("GPU timestamp profiling (diagnostic)","alf59_gpu_profile")
+            Text("Off removes sampled per-pass timestamps; FPS, waits and upload counters remain.")''')
+p=pkg/'GameActivity.java'
+edit(p,'                Texture51.configure(env, setting("alf51_texture"));','''                env.put("GOW3_TEXTURE_HELPER","1".equals(setting("alf59_helper"))?"1":"0");
+                env.put("GOW3_GPU_PROFILE","1".equals(setting("alf59_gpu_profile"))?"1":"0");
+                env.put("ALF59_SUBMIT_THROUGHPUT","1".equals(setting("alf59_throughput"))?"1":"0");
+                Texture51.configure(env, setting("alf51_texture"));''')
+edit(p,'                    out.println("ALF58_CPU requested_roles="','''                    out.println("ALF59_REQUEST helper="+setting("alf59_helper")+
+                        " gpu_profile="+setting("alf59_gpu_profile")+" throughput="+setting("alf59_throughput")+
+                        " deferred="+setting("deferred_readback"));
+                    out.println("ALF58_CPU requested_roles="''')

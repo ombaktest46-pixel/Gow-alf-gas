@@ -20,10 +20,16 @@ struct Pressure {
 };
 struct Depth {
     unsigned value = 4, healthy = 0;
-    unsigned update(unsigned pressure, unsigned frame_us, unsigned target_us, U submit_us) {
+    unsigned update(unsigned pressure, unsigned frame_us, unsigned target_us, U submit_us,
+                    bool throughput=false) {
         const bool late = frame_us > target_us + target_us / 4;
+        // In the optional throughput mode, do not automatically shrink the
+        // submission window to four just because frames are late. Only allow
+        // six when memory pressure is zero and submit latency is below 750us.
+        // The manual cap, pressure drops, hysteresis and exact waits stay intact.
         const unsigned limit = pressure >= 3 ? 2 : pressure >= 2 || submit_us >= 2000 ? 3 :
-                               late || submit_us >= 750 ? 4 : 8;
+                               submit_us >= 750 ? 4 :
+                               late ? (throughput && pressure==0 && submit_us>0 ? 6 : 4) : 8;
         if (limit < value) { value = limit; healthy = 0; }
         else if (limit == value) healthy = 0;
         else if (++healthy >= 32) { ++value; healthy = 0; }

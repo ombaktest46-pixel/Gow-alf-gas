@@ -26,6 +26,14 @@ int main(int argc, char**) {
     assert(d.update(3,16000,16667,0)==2);
     for (int i=0;i<31;++i) assert(d.update(0,16000,16667,0)==2);
     assert(d.update(0,16000,16667,0)==3);
+    Depth throughput;
+    for(int i=0;i<128;++i) throughput.update(0,16000,16667,100,true);
+    assert(throughput.value==8);
+    assert(throughput.update(0,50000,16667,100,true)==6);
+    assert(throughput.update(1,50000,16667,100,true)==4);
+    assert(throughput.update(2,50000,16667,100,true)==3);
+    assert(throughput.update(3,50000,16667,100,true)==2);
+    assert(throughput.update(0,50000,16667,2000,true)==2);
     Sweep s{2,64};
     s.spend(20); assert(s.available()); s.spend(80);
     assert(!s.available() && !s.bytes);
