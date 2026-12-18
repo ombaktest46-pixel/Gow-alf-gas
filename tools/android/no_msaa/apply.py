@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys, subprocess, shutil, os
-variant = os.environ.get("ALF4_VARIANT","test")
+variant = os.environ.get("ALF4_VARIANT","lab")
 assert variant in ("test","lab")
 
 here = Path(__file__).resolve().parent
@@ -26,7 +26,7 @@ for path in java.rglob('*'):
     if path.suffix not in ('.java','.kt'): continue
     src=path.read_text()
     if 'com.gow3.android.bionic.ub2' in src:
-        path.write_text(src.replace('com.gow3.android.bionic.ub2','com.gow3.android.bionic.nomsa83exp4'+variant))
+        path.write_text(src.replace('com.gow3.android.bionic.ub2','com.gow3.android.bionic.nomsa83exp5'+variant))
 
 def edit(p,old,new):
     src=p.read_text()
@@ -39,15 +39,14 @@ edit(p,'    "alf83_resolution" to "0"', '    "alf_msaa" to "2","alf83_resolution
 edit(p,'    "frames_queued" to "1 2 3 4 0"', '    "alf_msaa" to "0 1 2","frames_queued" to "1 2 3 4 0"')
 edit(p,'    val map=mapOf("alf83_resolution" to "0") + input.trim().lines().drop(1).associate { it.substringBefore(\'=\') to it.substringAfter(\'=\') }','''    val old=input.trim().lines().drop(1).associate { it.substringBefore('=') to it.substringAfter('=') }
     val map=mapOf("alf83_resolution" to "0","alf_msaa" to (old["patch_msaa_1x"] ?: "2")) + (old-"patch_msaa_1x")''')
-edit(p,'            pick("MSAA • required 2x passes can remain","patch_msaa_1x",names="Original|Request 1x")','''            pick("MSAA experiment • restart game","alf_msaa",names="Original MSAA 2x|Safe NoMSAA|Extreme NoMSAA")
-            Text("Safe keeps passes requested by the game. Extreme collapses 2× samples and may affect effects or depth. Check the HUD for actual samples.")''')
+edit(p,'            pick("MSAA • required 2x passes can remain","patch_msaa_1x",names="Original|Request 1x")','''            Text("Permanent NoMSAA • verified CUSA01715 builds. See HUD for actual samples.")''')
 edit(p,'Live resizing, forced samples and draw distance','Live resizing and draw distance')
 edit(p,'    val values=defaults82+ini','    val values=defaults82+ini')
 p=home/'HomeScreen.kt'
 src=p.read_text()
 a=src.index('                Row(verticalAlignment = Alignment.CenterVertically) {\n                    Text("MSAA 1x (guest patch)"')
 b=src.index('                Row(',a+22)
-p.write_text((src[:a]+src[b:]).replace('"patch_msaa_1x" to "1", ','').replace('ALF V8.3 ·','ALF 8.3 NoMSAA EXP4 ·'))
+p.write_text((src[:a]+src[b:]).replace('"patch_msaa_1x" to "1", ','').replace('ALF V8.3 ·','ALF 8.3 NoMSAA EXP5 ·'))
 p=java/'com/gow3/android/data/LaunchParams.kt'
 src=p.read_text()
 a=src.index('        LaunchParam(\n            key = "patch_msaa_1x"')
@@ -84,7 +83,7 @@ p=home/'HomeScreen.kt'
 src=p.read_text()
 a=src.index('                Row(verticalAlignment = Alignment.CenterVertically) {\n                    Text("Async shaders"')
 b=src.index('                HomeAction("Low effects preset',a)
-p.write_text(src[:a]+'''                HomeAction("Restore EXP4 scheduling (sync / queue 2)", iconRes = R.drawable.ic_tune,
+p.write_text(src[:a]+'''                HomeAction("Restore EXP5 scheduling (sync / queue 2)", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("async_shaders" to "0", "frames_queued" to "2", "alf82_low" to "0"))
                 }
