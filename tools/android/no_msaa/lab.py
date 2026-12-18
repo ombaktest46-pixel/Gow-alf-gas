@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.7   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.8   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -318,4 +318,36 @@ edit(p,'pText.setTypeface(Typeface.MONOSPACE);','pText.setTypeface(Typeface.crea
 
 # Explicit safety policy at startup; native environment is authoritative.
 p=home/'Profile82.kt'
-edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP5.7. Restart to apply.")')
+edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP5.8. Restart to apply.")')
+
+# Last writer of CPU settings must be the user's independent toggles, not
+# the legacy adaptive plan which used to re-enable role splitting.
+p=pkg/'GameActivity.java'
+edit(p,'                Texture51.configure(env, setting("alf51_texture"));','''                env.remove("GOW3_ALF_ROLE_SPLIT");
+                env.remove("GOW3_ALF_CPU_BATCH");
+                if ("1".equals(setting("alf_role_split"))) env.put("GOW3_ALF_ROLE_SPLIT","1");
+                if ("1".equals(setting("alf_cpu_batch"))) env.put("GOW3_ALF_CPU_BATCH","1");
+                Texture51.configure(env, setting("alf51_texture"));''')
+# Settings line goes to exported game logs, not just Android logcat.
+edit(p,'                    out.println("ALF5_REQUEST texture="','''                    out.println("ALF58_CPU requested_roles="+setting("alf_role_split")+
+                        " requested_batch="+setting("alf_cpu_batch")+" adaptive="+setting("alf_adaptive"));
+                    out.println("ALF5_REQUEST texture="''')
+p=home/'Profile82.kt'
+edit(p,'            Text("Keep the shader cache between runs. First encounter compiles may still stutter.")' if False else '            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")','''            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")
+            Button(enabled=enabled,onClick={
+                if (!com.gow3.android.data.FrameGenStorage(ctx).setMultiplier(0)) note("Could not disable frame generation; preset not applied")
+                else if (!ro.cobrabm.fexdroid.AlfCpuAffinity.select(ctx,255)) note("Could not save CPU selection")
+                else apply82(mapOf(
+                    "render_resolution" to "360p","alf82_limit" to "60","alf82_dynamic" to "0",
+                    "alf82_mode" to "2","frames_queued" to "2","alf82_pacing" to "1",
+                    "alf82_smooth" to "1","alf82_low" to "0","alf_adaptive" to "1",
+                    "alf_role_split" to "1","alf_cpu_batch" to "1","alf82_upload" to "32",
+                    "alf82_pool" to "16","alf82_cache" to "1","alf_prewarm" to "1",
+                    "async_shaders" to "0","deferred_readback" to "1","stale_readback" to "0",
+                    "alf51_texture" to "4","alf56_wad_full" to "1","load_mods" to "1",
+                    "alf_disable_file_mods" to "0","alf4_hero" to "1","alf4_enemy" to "1",
+                    "alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1"))
+            }) { Text("Performance 60 FPS • SD870 (FG off)") }
+            Text("60 is a target, not guaranteed. GpuComm keeps the permitted fast tier with role balancing enabled. Compare role balancing off if stutter persists.")''')
+edit(p,'            toggle("Role balancing","alf_role_split")','''            toggle("Role balancing (keep GpuComm fast tier)","alf_role_split")
+            Text("Role balancing OFF is independent of Adaptive GpuComm.")''')

@@ -1,4 +1,4 @@
-name: ALF 8.3 NoMSAA EXP5.7
+name: ALF 8.3 NoMSAA EXP5.8
 on:
   push:
     branches: [alf-8.3-no-msaa-experimental]
@@ -94,7 +94,7 @@ jobs:
       matrix:
         renderer: [v4]
         variant: [lab]
-    name: EXP5.7 (${{ matrix.variant }})
+    name: EXP5.8 (${{ matrix.variant }})
     env:
       ALF4_VARIANT: ${{ matrix.variant }}
       GOW3_JOBS: "3"
@@ -181,10 +181,10 @@ jobs:
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
-          s = s.replace('applicationId = "com.gow3.android.bionic.ub2"', 'applicationId = "com.gow3.android.bionic.nomsa83exp57${{ matrix.variant }}"')
-          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.3"').replace('versionCode = 2010839', 'versionCode = 8030013')
+          s = s.replace('applicationId = "com.gow3.android.bionic.ub2"', 'applicationId = "com.gow3.android.bionic.nomsa83exp58${{ matrix.variant }}"')
+          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.3"').replace('versionCode = 2010839', 'versionCode = 8030014')
           s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF 8.3 NoMSAA EXP5.7 ${{ matrix.variant }}"')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF 8.3 NoMSAA EXP5.8 ${{ matrix.variant }}"')
           p.write_text(s)
           PY
       - name: Resolve Gradle plugins before native build
@@ -328,31 +328,31 @@ jobs:
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep $((attempt * 20))
           done
-      - name: Sign isolated EXP5.7 package
+      - name: Sign isolated EXP5.8 package
         run: |
           set -euo pipefail
-          key="$RUNNER_TEMP/nomsa-exp57.p12"
+          key="$RUNNER_TEMP/nomsa-exp58.p12"
           trap 'rm -f "$key"' EXIT
           mkdir -p out/aot
           export EXP_PASS="$(openssl rand -hex 24)"
-          keytool -genkeypair -keystore "$key" -alias exp57 -storepass:env EXP_PASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ALF 8.3 NoMSAA EXP5.7"
-          cert="$(keytool -exportcert -keystore "$key" -alias exp57 -storepass:env EXP_PASS | sha256sum | cut -d' ' -f1)"
+          keytool -genkeypair -keystore "$key" -alias exp58 -storepass:env EXP_PASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ALF 8.3 NoMSAA EXP5.8"
+          cert="$(keytool -exportcert -keystore "$key" -alias exp58 -storepass:env EXP_PASS | sha256sum | cut -d' ' -f1)"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
-          apk=out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk
-          "$bt/apksigner" sign --ks "$key" --ks-key-alias exp57 --ks-pass env:EXP_PASS --out "$apk" out/aot/aligned.apk
+          apk=out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk
+          "$bt/apksigner" sign --ks "$key" --ks-key-alias exp58 --ks-pass env:EXP_PASS --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee /tmp/alf83-verify
           grep -F "Signer #1 certificate SHA-256 digest: $cert" /tmp/alf83-verify
           "$bt/aapt" dump badging "$apk" > /tmp/alf83-badging
-          grep -F "package: name='com.gow3.android.bionic.nomsa83exp57${{ matrix.variant }}' versionCode='8030013' versionName='8.3'" /tmp/alf83-badging
+          grep -F "package: name='com.gow3.android.bionic.nomsa83exp58${{ matrix.variant }}' versionCode='8030014' versionName='8.3'" /tmp/alf83-badging
           # The source APK was checked against upstream's identity before staging.
           # Keep all payload checks and enforce the new identity on the signed output.
           python3 - <<'PY'
           from pathlib import Path
           src = Path("upstream/tools/android/bionic/validate_apk.py")
-          validator = src.read_text().replace("package = 'com.gow3.android.bionic.ub2'", "package = 'com.gow3.android.bionic.nomsa83exp57${{ matrix.variant }}'")
+          validator = src.read_text().replace("package = 'com.gow3.android.bionic.ub2'", "package = 'com.gow3.android.bionic.nomsa83exp58${{ matrix.variant }}'")
           for old, new in [("version = '3.0.0 - Bionic'", "version = '8.3'"),
-                           ("versionCode='2010839'", "versionCode='8030013'")]:
+                           ("versionCode='2010839'", "versionCode='8030014'")]:
               if validator.count(old) != 1:
                   raise RuntimeError(f"Unexpected upstream APK identity check {old}")
               validator = validator.replace(old, new)
@@ -364,13 +364,13 @@ jobs:
           else
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
           fi
-          (cd out/aot && sha256sum GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk > GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk.sha256)
+          (cd out/aot && sha256sum GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk > GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GOW-Port-ALF-8.3-NoMSAA-EXP5.7
+          name: GOW-Port-ALF-8.3-NoMSAA-EXP5.8
           path: |
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk.sha256
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk.sha256
       - name: Publish signed APK directly to GitHub Releases
         if: success() && github.ref == 'refs/heads/alf-8.3-no-msaa-experimental'
         env:
@@ -378,13 +378,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="alf-v8.3-no-msaa-exp5.7"
+          tag="alf-v8.3-no-msaa-exp5.8"
           gh release create "$tag" \
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk \
-            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk.sha256 \
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk \
+            out/aot/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "GOW Port ALF 8.3 NoMSAA EXP 5.7 — Texture Upload Budget" \
-            --notes "Based on EXP5.6 27b563f. Adaptive host-copy wave 8-32 MiB, explicit cap from first frame, narrow eligible linear BC staging, upload peak telemetry, reviewed extra WAD repacker. No dropping required uploads, no speculative backing resizing, no new transfer queue. Full game and device performance unverified." \
+            --title "GOW Port ALF 8.3 NoMSAA EXP 5.8 — CPU & Readback Efficiency" \
+            --notes "Based on EXP5.7 6d95e84. Independent role split and adaptive controls, retain permitted GpuComm fast tier, remove redundant direct readback preflight, skip empty sampler stages, optional Performance 60 SD870 preset. Preserve true readback waits and Vulkan fail-fast. Device FPS and crash stability unverified." \
             --prerelease --latest=false
-          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-8.3-NoMSAA-EXP5.7.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-8.3-NoMSAA-EXP5.8.apk" >> "$GITHUB_STEP_SUMMARY"
