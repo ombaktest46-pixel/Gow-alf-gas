@@ -73,7 +73,10 @@ class Materials(unittest.TestCase):
                             saved+=x[3]-y[3]
                         else: self.assertEqual(x,y)
             print('ABSOLUTE',changed,saved)
-            self.assertEqual(changed,111)
+            self.assertEqual(changed,210)
+            weapon='R_W_EXPLOSIVE5.WAD'
+            self.assertEqual(ns['digest'](root/prefix/weapon),
+                ns['SPECS'][weapon][1][ns['digest'](game/prefix/weapon)])
     @unittest.skipUnless(os.getenv('ALF4_GAME'),'local WAD test requires the game directory')
     def test_local_assets(self):
         sys.path.insert(0,os.environ['ALF4_MODS'])

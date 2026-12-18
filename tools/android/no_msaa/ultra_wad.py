@@ -1,4 +1,9 @@
 # Appended to the isolated test payload's alf_fx.py. Never edit installed WADs.
+# The two verified smoke DDS records are byte-identical in weapon variants 0 and 5.
+SPECS['R_W_EXPLOSIVE5.WAD'] = ('GOW3_ALF_COMBAT_FX', {
+    '3454958b13f4ba3553ff958dca89a03901ca030c556645c95bf82d451c909761':
+    '79a4d6cf028d749360bef12c4342cbe9f2688096da3f0164f6281ee52bff0f9c'
+}, SPECS['R_W_EXPLOSIVE0.WAD'][2])
 _base_layers = extend_layers
 ULTRA = {'CRN050.WAD': ('WORLD',
                 {'03f47260baafa82a1a1db2f2f51ca37aef80fdfa6df42d289ae902f4e61d9d80': 'cc9435ebe839ab9b780fbcfd1301991f5956169af70f9fdd5f83a87478fa55aa'},
@@ -294,6 +299,129 @@ ABSOLUTE = {
       "TX2FD307DE.17831D92.dds",
       "TX25CE4EC9.273DCEEF.dds"
     ]
+  ],
+  "POS050.WAD": [
+    "WORLD",
+    {
+      "fe40ccce94b02f21714f472765d91930b86651110c0180e7807828f0a9a20d27": "9aa8c87363ab42b5b4bc7e4119e272e465a7f1b07b87da310709e4bd00603ff5"
+    },
+    [
+      "TXFD733E4F.C41B0DBB.dds",
+      "TXF9192D4B.96352C62.dds",
+      "TXE7E1664B.2E0BBEF7.dds",
+      "TXE657A982.8035531B.dds",
+      "TXE51C6AA3.CA876655.dds",
+      "TXE4FFD1EE.6488A4F3.dds",
+      "TXE001B7E4.D589C0A8.dds",
+      "TXDC8CD0D8.C9CD7001.dds",
+      "TXD761ECED.74EBB482.dds",
+      "TXC429C9F6.0A82FABC.dds",
+      "TXB240CFE7.947EC8E6.dds",
+      "TXAEDB903A.6B557578.dds",
+      "TXA320FB05.7A54C87F.dds",
+      "TXA2FF2B4F.32BB2E40.dds",
+      "TX9B4F9C0E.A2445E83.dds",
+      "TX9ACE0393.589638EE.dds",
+      "TX98BC54A1.08E85C07.dds",
+      "TX95FFC61E.7B2AA13A.dds",
+      "TX7BB63A97.F7FBE14A.dds",
+      "TX789ED060.DA6F3FDD.dds",
+      "TX767C72CD.634A20A4.dds",
+      "TX722EE894.D5C6B675.dds",
+      "TX716AE48C.3E86863B.dds",
+      "TX6AFD4FD9.81567256.dds",
+      "TX5FB4CAD5.8B00AC69.dds",
+      "TX5C4DC332.CEFBD2EA.dds",
+      "TX599B8848.D95DE6FD.dds",
+      "TX5440B6C3.B8BFDEB0.dds",
+      "TX51E7E0AE.6CAFED5F.dds",
+      "TX51289689.5F2E112C.dds",
+      "TX4F340259.F6E125E5.dds",
+      "TX4D3D3DBB.F675DDED.dds",
+      "TX48D89478.6AD2F6D6.dds",
+      "TX440A6867.4A2AB6A2.dds",
+      "TX3D5E6DB8.416B999D.dds",
+      "TX39B53136.C515607A.dds",
+      "TX36005529.D29DACD2.dds",
+      "TX3420A002.C6573E9D.dds",
+      "TX27A418FB.48D1B06E.dds",
+      "TX26C80D3E.ED8305BD.dds",
+      "TX201E42D0.7355506C.dds",
+      "TX11C8CB61.75C4B7A5.dds",
+      "TX0C9C67A5.72DDCB2A.dds",
+      "TX0C5DD9DD.8892CD24.dds",
+      "TX06638BF5.27618DBC.dds",
+      "TX0585E10F.CB69A9E3.dds",
+      "TX02942235.B6900F21.dds",
+      "TXFF635EDA.A3253DF3.dds",
+      "TXFD01E4C0.614E6A71.dds",
+      "TXF4568751.D8030676.dds",
+      "TXEC0F04EA.3ADD1284.dds",
+      "TXEAD6B1E6.7FA9DCBE.dds",
+      "TXE0A3D9BC.C1FA3958.dds",
+      "TXD8C83914.4E3556ED.dds",
+      "TXD51D34E2.C3CDE96D.dds",
+      "TXCD4F9336.121E2D2F.dds",
+      "TXC49015AB.70B58585.dds",
+      "TXB5006F43.8F1F744D.dds",
+      "TXB4B99136.4B8933E1.dds",
+      "TXB1EE7938.DE8B3676.dds",
+      "TXAE9BB5E8.64A86078.dds",
+      "TXA41A5647.7B5FB536.dds",
+      "TX9C18D753.DD4E5F65.dds",
+      "TX99AF82FE.29CF415F.dds",
+      "TX8DFC492B.D7A890A6.dds",
+      "TX896E9423.DDF1BC69.dds",
+      "TX7E161B64.62E91634.dds",
+      "TX7AD3BBED.2A51DE79.dds",
+      "TX78D2AEC7.18132A67.dds",
+      "TX758EE228.CCB03410.dds",
+      "TX74E81D64.D8CFA65B.dds",
+      "TX74B02B31.0BD94F3B.dds",
+      "TX6C0A9BE2.49A87C9E.dds",
+      "TX64919140.874D4121.dds",
+      "TX634BAA36.2C8AEAE3.dds",
+      "TX55A8525A.AEC18704.dds",
+      "TX54DDA09C.25286BE5.dds",
+      "TX52B6A701.D3955B1C.dds",
+      "TX4B052129.0838A170.dds",
+      "TX4650A394.723D5D3E.dds",
+      "TX3C38DDD7.AA5AD492.dds",
+      "TX3A1A31EA.50C8C931.dds",
+      "TX38CBB5B8.D6A94E89.dds",
+      "TX23A9AD3B.709CA452.dds",
+      "TX22509E0A.72ADA3B4.dds",
+      "TX1C70C8A1.0B7B739D.dds",
+      "TX18A2EB52.DF3DA774.dds",
+      "TX13B6CB90.1EDB7A36.dds",
+      "TX0E025C99.9A6F3A77.dds",
+      "TX0C33BC11.6D554CE1.dds",
+      "TX06F321DE.4DC4BE08.dds",
+      "TX02B367F1.DC429161.dds"
+    ]
+  ],
+  "POSSKYBOX_050.WAD": [
+    "WORLD",
+    {
+      "a754d7520452b6e6376f88f9be951b7486afad01445c932b3544d5c9f052da36": "5c33e3ce3b1231d58b822f43c731820c3e44064e3f0e95be0c6fe4354edda152"
+    },
+    [
+      "TX9843855F.75827352.dds",
+      "TX7F627DF2.909BD3B3.dds",
+      "TX5E617D98.8F59E01A.dds",
+      "TX4A7ADB9C.677A95FC.dds"
+    ]
+  ],
+  "R_GRUNT03.WAD": [
+    "ENEMY",
+    {
+      "ffc4aa70068ba0ff43039628803bc388ad300b0af0640db5753f9a29f20b9ddb": "861b90fed0b3a953239e15ca7a7f202670dda8dd5155553d035dd27a426afa28"
+    },
+    [
+      "TXFCD2091D.EE51C633.dds",
+      "TX7CA53CDC.9FCEDC6E.dds",
+      "TX7661EA5F.1EA643E1.dds"
+    ]
   ]
 }
 
@@ -319,6 +447,7 @@ def trim_material(data, name, shift=4):
 
 def repack_materials(source, dest, names, shift=4):
     todo = set(names)
+    sizes = {}
     with open(source,'rb') as src, open(dest,'wb') as out:
         for header,kind,name,size,payload in records(src):
             if kind==0xd0001 and name in names:
@@ -326,12 +455,15 @@ def repack_materials(source, dest, names, shift=4):
                     raise ValueError('Duplicate texture')
                 todo.remove(name)
                 payload = trim_material(payload[:size],name,shift)
+                side = struct.unpack_from('<I',payload,88)[0]
+                sizes[side] = sizes.get(side,0)+1
                 header = header[:4]+struct.pack('<I',len(payload))+header[8:]
                 payload += bytes(-len(payload)%16)
             out.write(header)
             out.write(payload)
     if todo:
         raise ValueError('Missing material')
+    return sizes
 
 def extend_layers(game,out,layers,*,child,mod_files,game_path):
     result = _base_layers(game,out,layers,child=child,mod_files=mod_files,game_path=game_path)
@@ -367,14 +499,16 @@ def extend_layers(game,out,layers,*,child,mod_files,game_path):
                 with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
                     temp=Path(tmp.name)
                 try:
-                    repack_materials(source,temp,names,shift)
+                    sizes = repack_materials(source,temp,names,shift)
                     if digest(temp)!=expected:
                         raise ValueError('Output SHA256 mismatch')
                     os.replace(temp,dest)
+                    for side,count in sizes.items():
+                        print(f'ALF5_DDS wad={name} format=BC1 width={side} height={side} count={count}',file=sys.stderr)
                 finally:
                     temp.unlink(missing_ok=True)
             result.append(('ALF4_'+group+'_'+name,root))
-            print(f'ALF_EXP4_WAD verified={name} group={group} trim={shift} textures={len(names)} saved={source.stat().st_size-dest.stat().st_size}',file=sys.stderr)
+            print(f'ALF_EXP4_WAD verified={name} group={group} size={dest.stat().st_size} trim={shift} textures={len(names)} saved={source.stat().st_size-dest.stat().st_size}',file=sys.stderr)
         except (OSError, ValueError, struct.error) as error:
             print(f'ALF_EXP4_WAD skipped={name} reason={error}',file=sys.stderr)
     return result
