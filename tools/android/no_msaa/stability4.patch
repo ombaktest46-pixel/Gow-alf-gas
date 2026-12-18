@@ -1,0 +1,186 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 089d34a7..1a7be0e7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1645,6 +1645,13 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
+     });
+     DebugState.IncDrawCall();
+ 
++    // Prevent later transfers or storage writes from racing argument fetch.
++    if (max_count && stride)
++        runtime.AccessBuffer(buffer, base, u64(stride)*max_count, vk::PipelineStageFlagBits2::eDrawIndirect,
++                             vk::AccessFlagBits2::eIndirectCommandRead);
++    if (count_buffer)
++        runtime.AccessBuffer(count_buffer, count_offset, 4, vk::PipelineStageFlagBits2::eDrawIndirect,
++                             vk::AccessFlagBits2::eIndirectCommandRead);
+     ResetBindings(false);
+     scheduler.KickRecording();
+ }
+@@ -1780,6 +1787,9 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
+     });
+     DebugState.IncDispatch();
+ 
++    // Prevent later transfers or storage writes from racing argument fetch.
++    runtime.AccessBuffer(buffer, base, size, vk::PipelineStageFlagBits2::eDrawIndirect,
++                         vk::AccessFlagBits2::eIndirectCommandRead);
+     ResetBindings(true);
+     scheduler.KickRecording();
+ }
+@@ -2322,6 +2332,7 @@ void Rasterizer::RefreshDenseBindings(bool vertices, bool indexed) {
+ }
+ 
+ void Rasterizer::ResetBindings(bool is_compute) {
++    scheduler.CountWork(is_compute);
+     for (auto& image_id : bound_images) {
+         texture_cache.GetImage(image_id).binding = {};
+     }
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index 5f7cc812..7155f68e 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -877,6 +877,7 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+     };
+ 
+     constexpr static vk::AccessFlags2 READ_MASK =
++        vk::AccessFlagBits2::eIndirectCommandRead |
+         vk::AccessFlagBits2::eIndexRead | vk::AccessFlagBits2::eVertexAttributeRead |
+         vk::AccessFlagBits2::eUniformRead | vk::AccessFlagBits2::eShaderRead |
+         vk::AccessFlagBits2::eShaderStorageRead |
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+index 367993c2..de8d9297 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -637,6 +637,9 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+         info.num_wait_semas ? info.wait_ticks[0] : 0,
+         info.num_wait_semas > 1 ? info.wait_ticks[1] : 0,
+         info.num_wait_semas, info.num_signal_semas, unsigned(bool(info.fence))};
++    work_semaphore.NoteSubmit(signal_value,info.num_wait_semas,info.num_signal_semas,
++                              bool(info.fence),exp4_draws,exp4_dispatches);
++    exp4_draws = exp4_dispatches = 0;
+     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
+     const auto elapsed81 = alf81::us()-t81;
+     latency81 = std::max(elapsed81,latency81*7/8);
+@@ -655,6 +658,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
+     }
+     phase(6);
+     if (submit_result != vk::Result::eSuccess) {
++        work_semaphore.DumpRecent();
+         for (unsigned i=0;i<8;++i) {
+             const auto& h = history[(cursor+i)%8];
+             if (h.scheduler) std::fprintf(stderr,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+index 9935effc..edcfe9d3 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_scheduler.h
+@@ -976,6 +976,8 @@ public:
+     }
+ 
+     /// Returns the scheduler timeline semaphore.
++    void CountWork(bool compute) { ++(compute ? exp4_dispatches : exp4_draws); }
++
+     [[nodiscard]] Semaphore* GetWorkSemaphore() noexcept {
+         return &work_semaphore;
+     }
+@@ -1041,6 +1043,7 @@ private:
+         Common::UniqueFunction<void> callback;
+         u64 gpu_tick;
+     };
++    u32 exp4_draws{}, exp4_dispatches{};
+     u64 submitted82{}; // protected by submit_mutex, local to this timeline
+     std::queue<PendingOp> pending_ops;
+     std::recursive_mutex pending_ops_mutex;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
+index 5427096d..78e9a719 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.cpp
+@@ -31,6 +31,17 @@ Semaphore::Semaphore(const Instance& instance_) : instance{instance_} {
+ 
+ Semaphore::~Semaphore() = default;
+ 
++void Semaphore::DumpRecent() const {
++    const u64 end = CurrentTick();
++    for (u64 t=end>16 ? end-16 : 1; t<end; ++t) {
++        const auto v = recent[t%16].load(std::memory_order_acquire);
++        if ((v>>32) != u32(t)) continue;
++        std::fprintf(stderr,"ALF_EXP4_TIMELINE owner=%p tick=%llu known=%llu waits=%u signals=%u fence=%u draws=%u dispatches=%u\n",
++            static_cast<const void*>(this), (unsigned long long)t, (unsigned long long)KnownGpuTick(),
++            u32(v>>29)&7, u32(v>>26)&7, u32(v>>25)&1, u32(v>>12)&8191, u32(v)&4095);
++    }
++}
++
+ void Semaphore::Refresh() {
+     // The recording tick has not been submitted. If all older ticks are
+     // already known complete, a driver query cannot retire useful work.
+@@ -43,6 +54,7 @@ void Semaphore::Refresh() {
+         std::fprintf(stderr,"ALF70 timeline query failed result=%d known=%llu current=%llu\n",
+             int(result), (unsigned long long)KnownGpuTick(), (unsigned long long)CurrentTick());
+         std::fflush(stderr);
++        DumpRecent();
+         alf81::stop("timeline-query",int(result),CurrentTick(),KnownGpuTick());
+     }
+     alf81::publish(alf81::completed,counter);
+@@ -80,6 +92,7 @@ void Semaphore::Wait(u64 tick) {
+             int(result), (unsigned long long)tick, (unsigned long long)KnownGpuTick(),
+             (unsigned long long)CurrentTick());
+         std::fflush(stderr);
++        DumpRecent();
+         alf81::stop("timeline-wait",int(result),tick,KnownGpuTick());
+     }
+     ASSERT_MSG(result == vk::Result::eSuccess, "Master semaphore wait failed at tick {}: {}",
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.h b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.h
+index e08ad6c6..fd8254fa 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_semaphore.h
+@@ -40,6 +40,16 @@ public:
+         return semaphore.get();
+     }
+ 
++    // Each timeline has a single submission writer. The failure can be
++    // observed by a different CPU thread, including the readback worker.
++    void NoteSubmit(u64 tick, u32 waits, u32 signals, bool fence, u32 draws, u32 dispatches) {
++        const u64 packed = (tick << 32) | (u64(waits) << 29) | (u64(signals) << 26) |
++            (u64(fence) << 25) | (u64(draws > 8191 ? 8191 : draws) << 12) |
++            (dispatches > 4095 ? 4095 : dispatches);
++        recent[tick % 16].store(packed,std::memory_order_release);
++    }
++    void DumpRecent() const;
++
+     /// Refresh the known GPU tick
+     void Refresh();
+ 
+@@ -49,6 +59,7 @@ public:
+ protected:
+     const Instance& instance;
+     vk::UniqueSemaphore semaphore;    ///< Timeline semaphore.
++    std::atomic<u64> recent[16]{};
+     std::atomic<u64> gpu_tick{0};     ///< Current known GPU tick.
+     std::atomic<u64> current_tick{1}; ///< Current logical tick.
+ };
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index 17a088eb..6814c5e8 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1962,11 +1962,12 @@ void TextureCache::GarbageCollectImages() {
+ }
+ 
+ void TextureCache::GarbageCollectSamplers() {
++    // The texture helper may still be inserting a sampler.
++    std::scoped_lock lock{samplers_mutex};
+     total_used_samplers = samplers.size();
+     if (total_used_samplers < trigger_gc_samplers) {
+         return;
+     }
+-    std::scoped_lock lock{samplers_mutex};
+     bool pressured = false;
+     bool aggresive = false;
+     u64 ticks_to_destroy = 0;
+@@ -1990,6 +1991,9 @@ void TextureCache::GarbageCollectSamplers() {
+             auto& memo = sampler_memo[hash % AlfSamplerSlots()];
+             if (memo.handle && memo.hash == hash) memo = {};
+         }
++        // Age alone cannot prove completion. Remove from lookup immediately,
++        // retain the Vulkan object through the current recording's signal.
++        scheduler.DeferOperation([held=std::move(samplers.at(hash))] { (void)held; });
+         samplers.erase(hash);
+         sampler_lru_cache.Free(lru_id);
+         return false;

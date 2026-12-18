@@ -88,3 +88,14 @@ static void checkExp3() {
         for(unsigned i=0;i<4;++i) assert(data[dst+i]==src+i);
     }
 }
+
+#include "ultra.h"
+static_assert(ultra4::level(1024,1024,10)==4);
+static_assert(ultra4::level(2048,2048,11)==5);
+static_assert(ultra4::level(4096,4096,12)==6);
+static_assert(ultra4::level(8192,8192,14)==6);
+static_assert(ultra4::level(1024,512,10)==3);
+static_assert(ultra4::level(2048,2048,1)==0);
+static_assert(ultra4::level(2048,2048,4)==0);
+static_assert(ultra4::level(2048,128,9)==0);
+static_assert(ultra4::level(256,256,8)==0);

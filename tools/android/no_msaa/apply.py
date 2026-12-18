@@ -1,5 +1,7 @@
 from pathlib import Path
-import sys, subprocess, shutil
+import sys, subprocess, shutil, os
+variant = os.environ.get("ALF4_VARIANT","test")
+assert variant in ("test","lab")
 
 here = Path(__file__).resolve().parent
 mode, root = sys.argv[1], Path(sys.argv[2])
@@ -10,6 +12,10 @@ if mode == 'native':
     subprocess.run(['git','apply',str(here/'exp2.patch')],cwd=root,check=True)
     shutil.copy(here/"exp3.h",root/"gpu/shadps4/video_core/renderer_vulkan")
     subprocess.run(["git","apply",str(here/"exp3.patch")],cwd=root,check=True)
+    subprocess.run(["git","apply",str(here/"stability4.patch")],cwd=root,check=True)
+    if variant=="lab":
+        shutil.copy(here/"ultra.h",root/"gpu/shadps4/video_core/renderer_vulkan")
+        subprocess.run(["git","apply",str(here/"ultra.patch")],cwd=root,check=True)
     sys.exit()
 assert mode == 'launcher'
 java=root/'android-launcher/app/src/main/java'
@@ -19,7 +25,7 @@ for path in java.rglob('*'):
     if path.suffix not in ('.java','.kt'): continue
     src=path.read_text()
     if 'com.gow3.android.bionic.ub2' in src:
-        path.write_text(src.replace('com.gow3.android.bionic.ub2','com.gow3.android.bionic.nomsa83exp3'))
+        path.write_text(src.replace('com.gow3.android.bionic.ub2','com.gow3.android.bionic.nomsa83exp4'+variant))
 
 def edit(p,old,new):
     src=p.read_text()
@@ -40,7 +46,7 @@ p=home/'HomeScreen.kt'
 src=p.read_text()
 a=src.index('                Row(verticalAlignment = Alignment.CenterVertically) {\n                    Text("MSAA 1x (guest patch)"')
 b=src.index('                Row(',a+22)
-p.write_text((src[:a]+src[b:]).replace('"patch_msaa_1x" to "1", ','').replace('ALF V8.3 ·','ALF 8.3 NoMSAA EXP3 ·'))
+p.write_text((src[:a]+src[b:]).replace('"patch_msaa_1x" to "1", ','').replace('ALF V8.3 ·','ALF 8.3 NoMSAA EXP4 ·'))
 p=java/'com/gow3/android/data/LaunchParams.kt'
 src=p.read_text()
 a=src.index('        LaunchParam(\n            key = "patch_msaa_1x"')
@@ -77,8 +83,11 @@ p=home/'HomeScreen.kt'
 src=p.read_text()
 a=src.index('                Row(verticalAlignment = Alignment.CenterVertically) {\n                    Text("Async shaders"')
 b=src.index('                HomeAction("Low effects preset',a)
-p.write_text(src[:a]+'''                HomeAction("Restore EXP3 scheduling (sync / queue 2)", iconRes = R.drawable.ic_tune,
+p.write_text(src[:a]+'''                HomeAction("Restore EXP4 scheduling (sync / queue 2)", iconRes = R.drawable.ic_tune,
                     enabled = !aotBusy && !pkgInstallBusy) {
                     update(mapOf("async_shaders" to "0", "frames_queued" to "2", "alf82_low" to "0"))
                 }
 '''+src[b:])
+
+if variant=="lab":
+    exec((here/'lab.py').read_text())
