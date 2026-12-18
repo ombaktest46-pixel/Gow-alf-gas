@@ -333,7 +333,7 @@ edit(p,'                    out.println("ALF5_REQUEST texture="','''            
                         " requested_batch="+setting("alf_cpu_batch")+" adaptive="+setting("alf_adaptive"));
                     out.println("ALF5_REQUEST texture="''')
 p=home/'Profile82.kt'
-edit(p,'            Text("Keep the shader cache between runs. First encounter compiles may still stutter.")' if False else '            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")','''            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")
+edit(p,'            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")','''            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 MiB host-copy waves and a 16 MiB retired-image pool. Keep shader cache. Required texture uploads are never dropped.")
             Button(enabled=enabled,onClick={
                 if (!com.gow3.android.data.FrameGenStorage(ctx).setMultiplier(0)) note("Could not disable frame generation; preset not applied")
                 else if (!ro.cobrabm.fexdroid.AlfCpuAffinity.select(ctx,255)) note("Could not save CPU selection")

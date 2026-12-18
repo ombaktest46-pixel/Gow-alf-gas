@@ -44,11 +44,12 @@ part=replace(part,'''        if (diag) readback_sources.Record(source, waited, w
     liverpool->SendCommand<true>([&resolve] { (void)resolve(); });
     return true;''')
 p.write_text(s[:a]+part+s[b:])
-# Stages without samplers do not need scene/LOD policy evaluation.
+# absolute.patch already installs the empty-sampler early return.
+# Verify it is present instead of inserting the same optimization twice.
 p=root/'shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp'
 s=p.read_text()
-s=replace(s,'''Shader::Backend::Bindings& binding, u32& write_index, unsigned material_mip) {
-    static const bool mip_opt''','''Shader::Backend::Bindings& binding, u32& write_index, unsigned material_mip) {
-    if (stage.samplers.empty()) return;
-    static const bool mip_opt''')
-p.write_text(s)
+start=s.index('void Rasterizer::BindSamplers(')
+body=s.index('{',start)
+if not s[body+1:].lstrip().startswith('if (stage.samplers.empty()) return;'):
+    raise RuntimeError('EXP58: existing sampler early return missing')
+print('EXP58 CPU/readback overlay: existing sampler early return verified')
