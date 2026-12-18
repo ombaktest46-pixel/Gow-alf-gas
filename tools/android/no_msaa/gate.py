@@ -6,5 +6,5 @@ def msaa_plan(identity, requested):
     }
     verified = identity.get('title_id') == 'CUSA01715' and (
         identity.get('app_version'), identity.get('eboot_sha256')) in approved
-    mode = requested if requested in ('0','1','2') else '0'
+    mode = '2' if verified else '0'  # EXP5 ignores legacy selector values
     return {'ALF_MSAA':mode, 'ALF_MSAA_VERIFIED':str(int(verified))}, str(int(verified and mode != '0'))

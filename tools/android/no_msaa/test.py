@@ -10,6 +10,6 @@ with tempfile.TemporaryDirectory() as d:
         for mode in ('0','1','2'):
             game=identity | changes
             env,patch=msaa_plan(game,mode)
-            effective='0' if changes else mode
+            effective='0' if changes else '2'
             assert patch==str(int(effective!='0'))
             subprocess.run([test,effective],env={**os.environ,**env,'GOW3_GAME_TITLE':game['title_id']},check=True)
