@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.4   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.5   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -186,7 +186,7 @@ edit(p,'        "HUD" -> toggle("Queue, frame times and memory diagnostics","alf
                 complete=i==1
                 hudPrefs.edit().putBoolean("alf54_hud_complete",complete).apply()
             }
-            Text("Simple: FPS, CPU, GPU. Complete: all diagnostics. Tap the HUD in game to switch.")
+            Text("Simple: FPS only. Complete: compact benchmark metrics. Tap the HUD in game to switch.")
             toggle("Queue, frame times and memory diagnostics","alf81_trace")
         }''')
 p=pkg/'PerfHudOverlay.java'
@@ -201,3 +201,111 @@ edit(p,'                // Dragging snaps to one of the nine user-requested anch
                     updateMetrics(); alignToAnchor(); invalidate(); return true;
                 }
                 // Dragging snaps to one of the nine user-requested anchor points.''')
+
+# Keep the 60 Hz guest clock and the 60 FPS default. Add an explicit smooth 30 preset.
+p=home/'Profile82.kt'
+edit(p,'            var custom by remember { mutableStateOf("") }','''            Button(enabled=enabled,onClick={apply82(mapOf(
+                "alf82_limit" to "30","alf82_dynamic" to "0","frames_queued" to "2",
+                "alf82_pacing" to "1","alf82_smooth" to "1","alf82_low" to "0",
+                "alf82_cache" to "1","alf_prewarm" to "1","async_shaders" to "0",
+                "deferred_readback" to "1","stale_readback" to "0"))}) { Text("Smooth 30 FPS • SD870") }
+            Text("Keep the shader cache between runs. First encounter compiles may still stutter.")
+            var custom by remember { mutableStateOf("") }''')
+# Replace only rendering/measurement of the existing HUD; leave anchor and input logic intact.
+p=pkg/'PerfHudOverlay.java'
+s=p.read_text()
+s=s.replace('textPx = 12f * density;', 'textPx = 10.5f * density;').replace('lineH = textPx * 1.35f;', 'lineH = textPx * 1.16f;').replace('padPx = 6f * density;', 'padPx = 3f * density;')
+a=s.index('    private void updateMetrics() {')
+b=s.index('    private void alignToAnchor()',a)
+s=s[:a]+'''    private volatile String benchAvg55="N/A", benchLow55="N/A";
+    private volatile String benchRam55="N/A", benchBat55="N/A";
+    private static final int[] BENCH_COLORS55={0xff77bd75,0xff75b8e8,0xff75b8e8,
+        0xffe1bd6e,0xffd9a8a1,0xffd9a8a1,0xffd9a8a1};
+    private String gpuClock55() {
+        return alfClock.startsWith("GPU CLK ") ? alfClock.substring(8).replace(" MHz","MHz") : "N/A";
+    }
+    private String cpuClock55() {
+        if(!alfCpuClock.startsWith("CPU7 ") || !alfCpuClock.contains("/")) return "N/A";
+        return alfCpuClock.substring(5,alfCpuClock.indexOf('/'))+"MHz";
+    }
+    private String[] benchmark55() {
+        final String gpu=snapGpu!=null?snapGpu:"N/A";
+        final String cpu=snapCpu!=null?snapCpu:"N/A";
+        final String fps=snapFps>0?snapFps+" FPS":"N/A";
+        final String ms=snapFps>0?String.format(java.util.Locale.US,"%.1f ms",1000.0/snapFps):"N/A";
+        final android.view.Display display=getDisplay();
+        final String hz=display!=null?Math.round(display.getRefreshRate())+"Hz":"N/A";
+        final String framegen=snapFpsSegment;
+        return new String[]{
+            "GPU|"+gpu+"    "+gpuClock55(),
+            "CPU|"+cpu+"    "+cpuClock55(),
+            "RAM|"+benchRam55,
+            "BAT|"+benchBat55,
+            "FPS|"+(framegen!=null?framegen:fps)+"   "+ms+"   "+hz,
+            "AVG|"+benchAvg55,
+            "1%LOW|"+benchLow55
+        };
+    }
+    private float labelWidth55() { return pText.measureText("1%LOW  "); }
+    private void updateMetrics() {
+        float widest=pText.measureText(fpsText());
+        int rows=1;
+        if(complete54()) {
+            String[] data=benchmark55();
+            rows=data.length;
+            widest=0;
+            for(String row:data) {
+                int sep=row.indexOf('|');
+                widest=Math.max(widest,labelWidth55()+pText.measureText(row.substring(sep+1)));
+            }
+        }
+        float available=Math.max(1f,getWidth()-marginPx*2);
+        hudRect.set(0,0,Math.min(available,widest+padPx*2),lineH*rows+padPx*2);
+    }
+'''+s[b:]
+a=s.index('    @Override protected void onDraw(Canvas c) {')
+b=s.index('    @Override public boolean onTouchEvent',a)
+s=s[:a]+'''    @Override protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        if(getWidth()<=0 || getHeight()<=0) return;
+        updateMetrics();
+        if(!dragging) alignToAnchor();
+        c.save();
+        c.translate(hudX,hudY);
+        c.clipRect(0,0,hudRect.width(),hudRect.height());
+        pText.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.BOLD));
+        pText.setShadowLayer(1.5f*density,0,0,Color.BLACK);
+        float y=padPx+lineH*0.82f;
+        if(!complete54()) {
+            pText.setColor(0xffeeeeee);
+            c.drawText(fpsText(),padPx,y,pText);
+        } else {
+            String[] rows=benchmark55();
+            for(int i=0;i<rows.length;i++) {
+                String row=rows[i]; int sep=row.indexOf('|');
+                pText.setColor(BENCH_COLORS55[i]);
+                c.drawText(row.substring(0,sep),padPx,y,pText);
+                pText.setColor(0xffeeeeee);
+                c.drawText(row.substring(sep+1),padPx+labelWidth55(),y,pText);
+                y+=lineH;
+            }
+        }
+        pText.clearShadowLayer();
+        c.restore();
+    }
+
+'''+s[b:]
+p.write_text(s)
+edit(p,'            alfRam=String.format(java.util.Locale.US,"RAM %.1f/%.1f GiB",','''            benchRam55=info.totalMem>0?String.format(java.util.Locale.US,"%d MB    %d%%",
+                (info.totalMem-info.availMem)/1048576,
+                Math.round(100.0*(info.totalMem-info.availMem)/info.totalMem)):"N/A";
+            alfRam=String.format(java.util.Locale.US,"RAM %.1f/%.1f GiB",''')
+edit(p,'            alfBattery="BAT "+','''            benchBat55=temp!=Integer.MIN_VALUE?String.format(java.util.Locale.US,"%.1f °C",temp/10.0):"N/A";
+            alfBattery="BAT "+''')
+edit(p,'    void alfLog(String line) {','''    void alfLog(String line) {
+        if(line.startsWith("ALF82_FRAME_PACING ")) benchAvg55=field82(line,"fps")+" FPS";
+        if(line.startsWith("ALF83_FLIPS ")) benchLow55=field82(line,"low_fps")+" FPS";''')
+edit(p,'    void alfReset() {','''    void alfReset() {
+        benchAvg55=benchLow55="N/A";''')
+# Measure using the same typeface as the drawn text, not the old regular font.
+edit(p,'pText.setTypeface(Typeface.MONOSPACE);','pText.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.BOLD));')

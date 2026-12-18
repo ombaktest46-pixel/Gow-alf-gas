@@ -59,4 +59,10 @@ edit('''            const bool mip_eligible=filtered || (ultra4::absolute() && !
                 ssharp.mip_filter!=AmdGpu::MipFilter::None);''')
 edit('''            const bool allow=target && scene && cb_descs[0].first && mip_eligible &&''','''            const bool allow=target && scene && cb_descs[0].first && !stage.images.empty() && mip_eligible &&''')
 edit('''    if (ultra) ultra4::record(stage.samplers.size(),raised,high,highest);''','''    if (ultra4::requested()) ultra4::record(stage.samplers.size(),raised,high,highest);''')
+# EXP54 no longer uses the shared stage mip to choose the sampler clamp.
+# Sample the old descriptor-rejection diagnostics rather than scanning every
+# draw; actual per-sampler applied/max counters remain unchanged.
+edit('''    unsigned material_mip = ultra4::enabled() &&''','''    static thread_local unsigned alf55_diag_tick=0;
+    const bool alf55_sample=(++alf55_diag_tick & 63u)==0;
+    unsigned material_mip = alf55_sample && ultra4::enabled() &&''')
 p.write_text(s)
