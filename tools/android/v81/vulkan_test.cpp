@@ -29,6 +29,7 @@ struct Item {
     explicit operator bool() const { return bool(allocation); }
 };
 
+#include "../no_msaa/stencil_test.h"
 int main() {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.apiVersion=VK_API_VERSION_1_2;
@@ -132,6 +133,7 @@ int main() {
     assert(retired.put(item,req.size,tick,known) && !item);
     assert(retired.take(item,[&](auto& e){return e.allocation->image==barrier.image;}));
     check(vkQueueWaitIdle(queue));
+    testStencil(gpu,device,queue,commands);
     vkDestroyCommandPool(device,commands,nullptr);
     item.allocation.reset();
     vkDestroySemaphore(device,gate,nullptr);
