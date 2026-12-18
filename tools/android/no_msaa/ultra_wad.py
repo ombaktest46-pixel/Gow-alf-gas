@@ -718,7 +718,8 @@ def repack_materials(source, dest, names, shift=4):
 
 def extend_layers(game,out,layers,*,child,mod_files,game_path):
     result = _base_layers(game,out,layers,child=child,mod_files=mod_files,game_path=game_path)
-    absolute = os.getenv('ALF5_ABSOLUTE') == '1'
+    full = os.getenv('ALF56_WAD_FULL')
+    absolute = (full == '1') if full in ('0','1') else os.getenv('ALF5_ABSOLUTE') == '1'
     catalog = ABSOLUTE if absolute else ULTRA
     targets = {k:v for k,v in catalog.items() if os.getenv('ALF4_'+v[0])=='1'}
     if not targets:

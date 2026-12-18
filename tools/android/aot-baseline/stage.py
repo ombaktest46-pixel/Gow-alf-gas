@@ -194,6 +194,13 @@ def patched_trace(data, script):
                         original = content.read()
                         if original.count(anchor) != 1:
                             raise ValueError("Unexpected pinned mod loader anchor")
+                        # Apply after launch-env rollback, before integrity log and native startup.
+                        env_anchor = b'eval "$launch_env"'
+                        if original.count(env_anchor) != 1:
+                            raise ValueError("Unexpected launch environment anchor")
+                        safety = (b'\nexport GOW3_STALE_READBACK=0 GOW3_ASYNC_SHADERS=0\n'
+                                  b'echo "ALF56_EFFECTIVE stale=$GOW3_STALE_READBACK deferred=${GOW3_DEFERRED_READBACK:-unknown} async=$GOW3_ASYNC_SHADERS"\n')
+                        original = original.replace(env_anchor, env_anchor + safety)
                         content = original.replace(anchor, insertion + anchor)
                         member.size = len(content)
                         content = io.BytesIO(content)

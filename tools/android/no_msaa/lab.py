@@ -4,7 +4,8 @@ p.write_text(p.read_text().replace("alf_very_low_texture","alf51_texture"))
 edit(p,'internal val defaults82 = preset82(1) + mapOf(','''private val labDefaults = mapOf(
     "alf4_boss" to "0","alf4_titan" to "0","alf4_world" to "0",
     "alf4_hero" to "0","alf4_enemy" to "0","load_mods" to "1","alf_disable_file_mods" to "0",
-    "alf_combat_fx" to "0","alf_ambient_fx" to "0","alf_sampler_cache" to "1")
+    "alf_combat_fx" to "0","alf_ambient_fx" to "0","alf_sampler_cache" to "1",
+    "alf56_wad_full" to "1")
 internal val defaults82 = preset82(0) + labDefaults + mapOf(
     "alf51_texture" to "4","alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1",
     "alf4_hero" to "1","alf4_enemy" to "1","alf_extreme_fx" to "0",
@@ -29,17 +30,16 @@ edit(p,'defaults82+preset82(0)','defaults82+labDefaults+preset82(0)')
 edit(p,'apply82(preset82(it))','apply82(preset82(it)+labDefaults.filterKeys { k -> k.startsWith("alf4_") })')
 edit(p,'        "Effects" -> {','''        "Absolute Low" -> {
             pick("Scene texture policy","alf51_texture",names="Original|Low mip 2|Extreme Low mip 4|Ultra Low mip 5|Absolute Low mip 7")
-            Text("Mip targets 2 / 4 / 5 / 7. Actual sampler range and image mips may limit results. WAD changes remain hash-verified.")
+            Text("Mip targets 2 / 4 / 5 / 7. WAD catalog is independent; WAD changes remain hash-verified.")
             buttons(listOf("WAD mods off","WAD mods on"),if(values["load_mods"]=="1" && values["alf_disable_file_mods"]=="0") 1 else 0) {
                 apply82(mapOf("load_mods" to it.toString(),"alf_disable_file_mods" to (1-it).toString()))
             }
             toggle("Boss materials","alf4_boss")
             toggle("Titan materials","alf4_titan")
             toggle("Environment materials","alf4_world")
-            if (values["alf51_texture"]=="4") {
-                toggle("Hero materials","alf4_hero")
-                toggle("Enemy materials","alf4_enemy")
-            }
+            toggle("Full verified WAD catalog (independent of mip)","alf56_wad_full")
+            toggle("Hero materials","alf4_hero")
+            toggle("Enemy materials","alf4_enemy")
             val soft = values["patch_disable_soft_particles"]=="1"
             val smoke = values["alf_extreme_fx"]=="1" || values["alf_combat_fx"]=="1"
             val ambient = values["alf_ambient_fx"]=="1"
@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP5.5   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP5.6   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -91,6 +91,7 @@ p=pkg/'GameActivity.java'
 shutil.copy(here/'Texture51.java',pkg)
 edit(p,'                if ("1".equals(level) || "2".equals(level)) env.put("GOW3_ALF_VERY_LOW_TEXTURE",level);','')
 edit(p,'                String level=setting("alf_very_low_texture");','''                Texture51.configure(env, setting("alf51_texture"));
+                env.put("ALF56_WAD_FULL","0".equals(setting("alf56_wad_full"))?"0":"1");
                 if ((plan70 & 4)!=0) env.put("ALF51_COST_PATH",BASE+"/slow-pipelines-51.bin");
                 for (String group : new String[]{"BOSS","TITAN","WORLD","HERO","ENEMY"}) {
                     if (mods && "1".equals(setting("alf4_"+group.toLowerCase(java.util.Locale.ROOT))))
@@ -204,12 +205,17 @@ edit(p,'                // Dragging snaps to one of the nine user-requested anch
 
 # Keep the 60 Hz guest clock and the 60 FPS default. Add an explicit smooth 30 preset.
 p=home/'Profile82.kt'
-edit(p,'            var custom by remember { mutableStateOf("") }','''            Button(enabled=enabled,onClick={apply82(mapOf(
+edit(p,'            var custom by remember { mutableStateOf("") }','''            Button(enabled=enabled,onClick={
+                if (!com.gow3.android.data.FrameGenStorage(ctx).setMultiplier(0)) note("Could not disable frame generation; preset not applied")
+                else apply82(mapOf(
                 "alf82_limit" to "30","alf82_dynamic" to "0","frames_queued" to "2",
                 "alf82_pacing" to "1","alf82_smooth" to "1","alf82_low" to "0",
                 "alf82_cache" to "1","alf_prewarm" to "1","async_shaders" to "0",
-                "deferred_readback" to "1","stale_readback" to "0"))}) { Text("Smooth 30 FPS • SD870") }
-            Text("Keep the shader cache between runs. First encounter compiles may still stutter.")
+                "deferred_readback" to "1","stale_readback" to "0",
+                "alf82_upload" to "16","alf82_pool" to "16","alf56_wad_full" to "1",
+                "alf4_hero" to "1","alf4_enemy" to "1","alf4_boss" to "1","alf4_titan" to "1","alf4_world" to "1",
+                "load_mods" to "1","alf_disable_file_mods" to "0"))}) { Text("Smooth 30 FPS • SD870 (FG off)") }
+            Text("Smooth 30 disables Bloodframe and reduces staging wave and retired-image pool to 16 MiB. Keep shader cache. First encounter compiles may still stutter.")
             var custom by remember { mutableStateOf("") }''')
 # Replace only rendering/measurement of the existing HUD; leave anchor and input logic intact.
 p=pkg/'PerfHudOverlay.java'
@@ -309,3 +315,7 @@ edit(p,'    void alfReset() {','''    void alfReset() {
         benchAvg55=benchLow55="N/A";''')
 # Measure using the same typeface as the drawn text, not the old regular font.
 edit(p,'pText.setTypeface(Typeface.MONOSPACE);','pText.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.BOLD));')
+
+# Explicit safety policy at startup; native environment is authoritative.
+p=home/'Profile82.kt'
+edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP5.6. Restart to apply.")')
