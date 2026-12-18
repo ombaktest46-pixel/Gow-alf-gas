@@ -5,7 +5,8 @@ edit(p,'internal val defaults82 = preset82(1) + mapOf(','''private val labDefaul
     "alf_combat_fx" to "0", "alf_ambient_fx" to "0")
 internal val defaults82 = preset82(1) + labDefaults + mapOf(''')
 edit(p,'val map=mapOf("alf83_resolution"', 'val map=labDefaults+mapOf("alf83_resolution"')
-edit(p,'"Rendering","Textures","Effects"','"Rendering","Textures","Ultra Potato","Effects"')
+edit(home/'HomeScreen.kt','V8.2   /   NATIVE ENGINE','EXP4.1   /   NATIVE ENGINE')
+edit(p,'val tabs=listOf("General",','val tabs=listOf("Ultra Potato","General",')
 edit(p,'        "Effects" -> {','''        "Ultra Potato" -> {
             Text("Ultra Potato Optimization • test one change at a time")
             Text("Experimental. Restart game after each change. Off restores the previous scene texture setting.")

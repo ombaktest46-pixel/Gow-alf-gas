@@ -21,10 +21,21 @@ inline unsigned mode() {
     return m;
 }
 inline const char* cache() {
-    return mode()==2?"nomsa-exp3":"guest-exp3";
+    return mode()==2?"nomsa-exp41":"guest-exp41";
 }
 inline bool convert(unsigned n) { return n==2 && mode()==2; }
 inline unsigned effective(unsigned n) { return n==1 ? 1 : (convert(n)?1:n); }
+
+// Guest stencil planes are R8, even when their host depth image is D32S8.
+// Only mirror the exact non-array surface. Never reinterpret its tiled bytes.
+template<class Info>
+constexpr bool stencilLayout(const Info& color,const Info& depth) {
+    return depth.props.has_stencil && depth.stencil_addr &&
+           color.guest_address==depth.stencil_addr && color.pitch==depth.pitch &&
+           color.size==depth.size && color.num_samples==2 && depth.num_samples==2 &&
+           color.resources.layers==1 && depth.resources.layers==1 &&
+           color.resources.levels==1 && depth.resources.levels==1;
+}
 
 struct Stats {
     std::atomic<unsigned> single{}, converted{}, fallback{}, multi{}, resolves{}, copies{};

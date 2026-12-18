@@ -99,3 +99,29 @@ static_assert(ultra4::level(2048,2048,1)==0);
 static_assert(ultra4::level(2048,2048,4)==0);
 static_assert(ultra4::level(2048,128,9)==0);
 static_assert(ultra4::level(256,256,8)==0);
+
+constexpr unsigned char paired[] = {5,0,6,4};
+static_assert(ultra4::common(1,paired,4)==5);
+static_assert(ultra4::common(3,paired,4)==0);
+static_assert(ultra4::common(4,paired,4)==6);
+static_assert(ultra4::common(12,paired,4)==4);
+static_assert(ultra4::common(16,paired,4)==0);
+static_assert(ultra4::common(0,paired,4)==0);
+static_assert(!ultra4::permits(6,0,5.9f) && ultra4::permits(5,0,5));
+static_assert(!ultra4::permits(5,5,6));
+static_assert([] {
+    struct Info {
+        unsigned guest_address=42, stencil_addr=42, pitch=640, size=640*360, num_samples=2;
+        struct {unsigned levels=1,layers=1;} resources;
+        struct {bool has_stencil=true;} props;
+    } color,depth;
+    if (!alfms::stencilLayout(color,depth)) return false;
+    color.pitch=768;
+    if (alfms::stencilLayout(color,depth)) return false;
+    color.pitch=640;
+    color.num_samples=1;
+    if (alfms::stencilLayout(color,depth)) return false;
+    color.num_samples=2;
+    depth.stencil_addr++;
+    return !alfms::stencilLayout(color,depth);
+}());
