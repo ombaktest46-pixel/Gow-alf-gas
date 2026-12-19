@@ -163,3 +163,12 @@ static_assert(alf60stable::queue(3,2,2,false)==2);
 static_assert(alf60stable::queue(0,3,3,true)==1);
 static_assert(alf60stable::queue(0,3,2,false)==2);
 static_assert(alf60stable::queue(2,0,0,false)==1);
+
+#include "residency61.h"
+static_assert(alf61::soft(1000)==780 && alf61::pressure(1000)==890);
+static_assert(alf61::limitWrites(2,800,1000));
+static_assert(!alf61::limitWrites(3,800,1000));
+static_assert(!alf61::limitWrites(2,875,1000));
+static_assert(!alf61::limitWrites(0,0,0));
+static_assert(alf61::canWrite(true,0) && !alf61::canWrite(true,1));
+static_assert(alf61::canWrite(false,10));

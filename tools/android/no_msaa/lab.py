@@ -76,7 +76,7 @@ start=src.rindex(row,0,src.index('Text("Very Low Texture (minimum mip 2)"'))
 end=src.rindex(row,0,src.index('Text("Original renderer texture LOD"'))
 p.write_text(src[:start]+src[end:])
 edit(p,'"alf_very_low_texture" to "2", ','')
-edit(p,'V8.2   /   NATIVE ENGINE','EXP6.0   /   ABSOLUTE LOW')
+edit(p,'V8.2   /   NATIVE ENGINE','EXP6.1   /   ABSOLUTE LOW')
 edit(p,'            val defaults = (if (ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context))','''            val fresh = "frames_queued" !in iniValues && "alf_msaa" !in iniValues &&
                 !ro.cobrabm.fexdroid.GpuDriverManager.useMaliRuntime(context)
             if (fresh) ro.cobrabm.fexdroid.AlfCpuAffinity.select(context,255)
@@ -318,7 +318,7 @@ edit(p,'pText.setTypeface(Typeface.MONOSPACE);','pText.setTypeface(Typeface.crea
 
 # Explicit safety policy at startup; native environment is authoritative.
 p=home/'Profile82.kt'
-edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP6.0. Restart to apply.")')
+edit(p,'toggle("Deferred readback","deferred_readback")','toggle("Deferred readback","deferred_readback"); Text("Stale readback is locked OFF in EXP6.1. Restart to apply.")')
 
 # Last writer of CPU settings must be the user's independent toggles, not
 # the legacy adaptive plan which used to re-enable role splitting.
@@ -343,7 +343,7 @@ edit(p,'            Text("Smooth 30 disables Bloodframe, uses adaptive 8–32 Mi
                     "alf82_smooth" to "1","alf82_low" to "0","alf_adaptive" to "1",
                     "alf_role_split" to "1","alf_cpu_batch" to "1","alf82_upload" to "32",
                     "alf59_helper" to "0","alf59_gpu_profile" to "0","alf59_throughput" to "0",
-                    "alf82_pool" to "16","alf82_cache" to "1","alf_prewarm" to "1",
+                    "alf82_pool" to "32","alf82_cache" to "1","alf_prewarm" to "1",
                     "async_shaders" to "0","deferred_readback" to "1","stale_readback" to "0",
                     "alf51_texture" to "4","alf56_wad_full" to "1","load_mods" to "1",
                     "alf_disable_file_mods" to "0","alf4_hero" to "1","alf4_enemy" to "1",
@@ -357,6 +357,7 @@ edit(p,'            toggle("Role balancing","alf_role_split")','''            to
 # LOW both enable the previously optional command-batching path.
 p=home/'Profile82.kt'
 edit(p,'"alf_role_split" to "1","alf_cpu_batch" to "0"','"alf_role_split" to "1","alf_cpu_batch" to "1"')
+edit(p,'"alf82_upload" to "0","alf82_pool" to "24"','"alf82_upload" to "0","alf82_pool" to "32"')
 edit(p,'            toggle("Command batching","alf_cpu_batch")','''            toggle("Command batching","alf_cpu_batch")
             Text("Stable engine: bounded submission depth, no texture helper or detailed GPU profiling. Explicit frame queue wins over Auto low latency.")''')
 p=pkg/'GameActivity.java'
