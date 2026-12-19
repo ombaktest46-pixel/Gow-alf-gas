@@ -1,0 +1,385 @@
+diff --git a/gpu/shadps4/common/path_util.cpp b/gpu/shadps4/common/path_util.cpp
+index a89a049f..0696cdb8 100644
+--- a/gpu/shadps4/common/path_util.cpp
++++ b/gpu/shadps4/common/path_util.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -130,7 +131,7 @@ static auto UserPaths = [] {
+     create_path(PathType::MetaDataDir, user_dir / METADATA_DIR);
+     create_path(PathType::CustomTrophy, user_dir / CUSTOM_TROPHY);
+     create_path(PathType::CustomConfigs, user_dir / CUSTOM_CONFIGS);
+-    create_path(PathType::CacheDir, user_dir / CACHE_DIR);
++    create_path(PathType::CacheDir, user_dir / CACHE_DIR / alfms::cache());
+     create_path(PathType::FontsDir, user_dir / FONTS_DIR);
+     create_path(PathType::TrophyDir, user_dir / TROPHY_DIR);
+     create_path(PathType::HomeDir, user_dir / HOME_DIR);
+diff --git a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+index c561c0ee..f5dfac3f 100644
+--- a/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
++++ b/gpu/shadps4/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -998,7 +999,7 @@ spv::ImageFormat GetFormat(const AmdGpu::Image& image) {
+ Id ImageType(EmitContext& ctx, const ImageResource& desc, Id sampled_type) {
+     const auto image = desc.GetSharp(ctx.info);
+     const auto format = desc.is_atomic ? GetFormat(image) : spv::ImageFormat::Unknown;
+-    const auto type = image.GetViewType(desc.is_array);
++    const auto type = image.HostViewType(desc.is_array);
+     const u32 sampled = desc.is_written ? 2 : 1;
+     switch (type) {
+     case AmdGpu::ImageType::Color1D:
+@@ -1047,7 +1048,7 @@ void EmitContext::DefineImagesAndSamplers() {
+             .id = id,
+             .sampled_type = is_storage ? sampled_type : TypeSampledImage(image_type),
+             .image_type = image_type,
+-            .view_type = sharp.GetViewType(image_desc.is_array),
++            .view_type = sharp.HostViewType(image_desc.is_array),
+             .is_integer = is_integer,
+             .is_storage = is_storage,
+             .mip_fallback_mode = mip_fallback_mode,
+diff --git a/gpu/shadps4/shader_recompiler/ir/passes/resource_patching_pass.cpp b/gpu/shadps4/shader_recompiler/ir/passes/resource_patching_pass.cpp
+index b5546ad4..517f109a 100644
+--- a/gpu/shadps4/shader_recompiler/ir/passes/resource_patching_pass.cpp
++++ b/gpu/shadps4/shader_recompiler/ir/passes/resource_patching_pass.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -810,6 +811,8 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
+ 
+     auto texel = [&] -> IR::Value {
+         if (is_msaa) {
++            if (alfms::convert(image.NumSamples()))
++                return ir.ImageRead(handle,coords,ir.Imm32(0U),{},inst_info);
+             return ir.ImageRead(handle, coords, {}, ir.Imm32(0U), inst_info);
+         }
+         if (inst_info.is_gather) {
+@@ -907,11 +910,13 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
+         (inst_info.has_lod && image_res.mip_fallback_mode != MipStorageFallbackMode::ConstantIndex)
+             ? IR::U32{arg}
+             : IR::U32{};
+-    const auto ms = has_ms ? IR::U32{arg} : IR::U32{};
++    // Parse using guest coordinates first. A fragment index is never a mip.
++    const bool collapsed = has_ms && alfms::convert(image.NumSamples());
++    const auto ms = has_ms && !collapsed ? IR::U32{arg} : IR::U32{};
+ 
+     const auto is_storage = image_res.is_written;
+     if (inst.GetOpcode() == IR::Opcode::ImageRead) {
+-        auto texel = ir.ImageRead(image_handle, coords, lod, ms, inst_info);
++        auto texel = ir.ImageRead(image_handle, coords, collapsed && !is_storage ? ir.Imm32(0U) : lod, ms, inst_info);
+         if (is_storage) {
+             // Storage image requires shader swizzle.
+             texel = ApplySwizzle(ir, texel, image.DstSelect());
+diff --git a/gpu/shadps4/shader_recompiler/specialization.h b/gpu/shadps4/shader_recompiler/specialization.h
+index 91d94c0a..46325645 100644
+--- a/gpu/shadps4/shader_recompiler/specialization.h
++++ b/gpu/shadps4/shader_recompiler/specialization.h
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -49,6 +50,7 @@ struct ImageSpecialization {
+     bool is_integer = false;
+     bool is_storage = false;
+     bool is_cube = false;
++    bool collapsed_msaa = false;
+     bool is_srgb = false;
+     AmdGpu::CompMapping dst_select{};
+     AmdGpu::NumberConversion num_conversion{};
+@@ -139,6 +141,7 @@ struct StageSpecialization {
+                          spec.is_integer = AmdGpu::IsInteger(sharp.GetNumberFmt());
+                          spec.is_storage = desc.is_written;
+                          spec.is_cube = sharp.IsCube();
++                         spec.collapsed_msaa = alfms::convert(sharp.NumSamples());
+                          if (spec.is_storage) {
+                              spec.dst_select = sharp.DstSelect();
+                          } else {
+diff --git a/gpu/shadps4/video_core/amdgpu/resource.h b/gpu/shadps4/video_core/amdgpu/resource.h
+index 82551845..40503a47 100644
+--- a/gpu/shadps4/video_core/amdgpu/resource.h
++++ b/gpu/shadps4/video_core/amdgpu/resource.h
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -308,6 +309,15 @@ struct Image {
+         return base_type;
+     }
+ 
++    ImageType HostViewType(bool array) const noexcept {
++        const auto guest=GetViewType(array);
++        if (alfms::convert(NumSamples())) {
++            if (guest==ImageType::Color2DMsaa) return ImageType::Color2D;
++            if (guest==ImageType::Color2DMsaaArray) return ImageType::Color2DArray;
++        }
++        return guest;
++    }
++
+     ImageType GetViewType(const bool is_array) const noexcept {
+         const auto base_type = GetType();
+         if (IsCube()) {
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf82.h b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+index 08bf9cc8..b060624a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf82.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #pragma once
+ #include "alf81.h"
+ #include <thread>
+@@ -174,6 +175,7 @@ struct Controller {
+         budgetMB.store(o.upload?o.upload:o.mode?((action>>8)&255):32);
+         warm.store(o.mode?((action>>16)&255):32);
+         ++windowId;
++        alfms::stats.report();
+         if (o.resolution) {
+             // The guest framebuffer size is baked into launch patches. Pass one
+             // recommendation per window to the launcher, never resize active attachments.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 4a3d79aa..af1a0c0a 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include <cstdio>
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+@@ -199,6 +200,11 @@ GraphicsPipeline::GraphicsPipeline(
+     }
+ 
+     ub2_host_samples = static_cast<u32>(sdata.multisampling.rasterizationSamples);
++    if (alfms::mode()==2 && ub2_host_samples==1) {
++        sdata.multisampling.sampleShadingEnable=VK_FALSE;
++        sdata.multisampling.minSampleShading=0.0f;
++    }
++    alf_shading=bool(sdata.multisampling.sampleShadingEnable);
+     if (key.num_samples > 1) {
+         static thread_local unsigned reports = 0;
+         if (reports++ < 8)
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+index 4331f962..8228efdb 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -114,6 +115,7 @@ public:
+     bool IsUb2VrsShaderSafe() const { return ub2_vrs_shader_safe; }
+     bool IsUb2DepthOnly() const noexcept { return ub2_depth_only; }
+     bool IsUb2Wave32() const noexcept { return ub2_wave32; }
++    bool AlfShading() const { return alf_shading; }
+     u32 Ub2HostSamples() const noexcept { return ub2_host_samples; }
+     u32 Ub2VrsRejectMask() const noexcept { return ub2_vrs_reject; }
+     u32 Ub2WaveRejectMask() const noexcept { return ub2_wave_reject; }
+@@ -147,6 +149,7 @@ private:
+     bool ub2_vrs_shader_safe = false;
+     bool ub2_depth_only = false;
+     bool ub2_wave32 = false;
++    bool alf_shading{};
+     u32 ub2_host_samples = 1;
+     u32 ub2_vrs_reject = 1;
+     u32 ub2_wave_reject = 0;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 676e1314..6279aba0 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include "checkpoint.h"
+ #include "hints.h"
+ #include "frame.h"
+@@ -233,7 +234,7 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
+         info.hw.fs.front_face_all_bits = regs.barycentric_control.front_face_all_bits;
+         info.hw.fs.num_samples =
+             regs.ps_input_addr.sample_coverage_ena && regs.ps_input_ena.sample_coverage_ena
+-                ? regs.aa_config.NumSamples()
++                ? alfms::effective(regs.aa_config.NumSamples())
+                 : 1;
+         info.hw.fs.z_export_format = regs.z_export_format;
+         info.hw.fs.motion_vectors = sel.motion;
+@@ -1082,7 +1083,7 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
+     key.patch_control_points =
+         regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
+     key.logic_op = regs.color_control.rop3;
+-    key.depth_samples = db_enabled ? regs.depth_buffer.NumSamples() : 1;
++    key.depth_samples = db_enabled ? alfms::effective(regs.depth_buffer.NumSamples()) : 1;
+     key.num_samples = key.depth_samples;
+     key.cb_shader_mask = regs.color_shader_mask;
+ 
+@@ -1202,7 +1203,7 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
+             vk::ColorComponentFlags{key.color_buffers[cb].swizzle.ApplyMask(target_mask)};
+ 
+         // Fill color samples
+-        const u8 prev_color_samples = std::exchange(color_samples, col_buf.NumSamples());
++        const u8 prev_color_samples = std::exchange(color_samples, alfms::effective(col_buf.NumSamples()));
+         all_color_samples_same &= color_samples == prev_color_samples || prev_color_samples == 0;
+         key.color_samples[cb] = color_samples;
+         key.num_samples = std::max(key.num_samples, color_samples);
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index bfd930de..089d34a7 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include "hints.h"
+ #include "frame.h"
+ #include "combat60.h"
+@@ -4222,6 +4223,23 @@ u32 Rasterizer::GetGpuCommandProcessorThreadId() {
+ namespace Vulkan {
+ 
+ void Rasterizer::MarkPass(const GraphicsPipeline* pipeline, const RenderState& state) {
++    if (scheduler.WillBeginRendering(state)) {
++        unsigned raw=1, color=0, depth=0;
++        const auto& regs=Regs();
++        for (unsigned i=0;i<state.num_color_attachments;++i) {
++            if (!cb_descs[i].first || !state.color_attachments[i].image_view) continue;
++            const auto& image=texture_cache.GetImage(cb_descs[i].first);
++            color=std::max(color,unsigned(image.backing->image.image_ci.samples));
++            raw=std::max(raw,unsigned(regs.color_buffers[i].NumSamples()));
++        }
++        if (db_desc.first && state.depth_stencil_attachment.image_view) {
++            const auto& image=texture_cache.GetImage(db_desc.first);
++            depth=unsigned(image.backing->image.image_ci.samples);
++            raw=std::max(raw,unsigned(regs.depth_buffer.NumSamples()));
++        }
++        alfms::stats.pass(raw,pipeline->GetGraphicsKey().num_samples,color,depth,
++                          pipeline->Ub2HostSamples(),pipeline->AlfShading(),regs.aa_config.NumSamples());
++    }
+     auto* profiler = GpuProfiler::Get();
+     if (!profiler || !profiler->Capturing() || !scheduler.WillBeginRendering(state)) {
+         return;
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+index e576eb26..f5aff943 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+@@ -533,7 +534,7 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
+ }
+ 
+ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+-    if (src->info.num_samples == 1 && dst->info.num_samples == 1) {
++    if (alfms::effective(src->info.num_samples) == 1 && alfms::effective(dst->info.num_samples) == 1) {
+         if (instance.IsMaintenance8Supported() ||
+             src->info.props.is_depth == dst->info.props.is_depth) {
+             CopyImage(src, dst);
+@@ -544,7 +545,7 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+                 staging_pool.Request(COPY_BUFFER_SIZE, VideoCore::MemoryType::DeviceLocal);
+             CopyImageWithBuffer(src, dst, copy_ref.buffer, copy_ref.offset);
+         }
+-    } else if (src->info.num_samples == 1 && dst->info.num_samples > 1 &&
++    } else if (alfms::effective(src->info.num_samples) == 1 && alfms::effective(dst->info.num_samples) > 1 &&
+                dst->info.props.is_depth) {
+         // Perform a rendering pass to transfer the channels of source as samples in dest.
+         bool needs_flush =
+@@ -624,6 +625,8 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
+ 
+     // Guest samples can be clamped to a different count by the driver.
+     const bool needs_resolve = src->backing->image.image_ci.samples != vk::SampleCountFlagBits::e1;
++    if (needs_resolve) ++alfms::stats.resolves;
++    else ++alfms::stats.copies;
+     const auto dst_stage =
+         needs_resolve ? vk::PipelineStageFlagBits2::eResolve : vk::PipelineStageFlagBits2::eCopy;
+ 
+@@ -717,6 +720,7 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
+ 
+ void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing) {
+     BeforeImageAccess();
++    num_samples=alfms::effective(num_samples);
+     auto& backing = image->backing;
+     auto& backing_images = image->backing_images;
+     const auto& info = image->info;
+diff --git a/gpu/shadps4/video_core/texture_cache/image.cpp b/gpu/shadps4/video_core/texture_cache/image.cpp
+index 926f180b..940cc92f 100644
+--- a/gpu/shadps4/video_core/texture_cache/image.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+@@ -39,7 +40,7 @@ static vk::ImageUsageFlags ImageUsageFlags(const Vulkan::Instance& instance,
+             // flag is also used. The exception is multisample images when storage is not supported
+             // (shaderStorageImageMultisample): with ExtendedUsage a driver that cannot store to a
+             // multisample image may return only one supported sample, losing the MSAA render.
+-            if (info.num_samples == 1 || instance.IsMultisampleStorageImageSupported())
++            if (alfms::effective(info.num_samples) == 1 || instance.IsMultisampleStorageImageSupported())
+                 usage |= vk::ImageUsageFlagBits::eStorage;
+         }
+     } else {
+@@ -303,14 +304,14 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+         },
+         .mipLevels = static_cast<u32>(info.resources.levels),
+         .arrayLayers = static_cast<u32>(info.resources.layers),
+-        .samples = LiverpoolToVK::NumSamples(info.num_samples, supported_samples),
++        .samples = LiverpoolToVK::NumSamples(alfms::effective(info.num_samples), supported_samples),
+         .tiling = tiling,
+         .usage = usage_flags,
+         .initialLayout = vk::ImageLayout::eUndefined,
+     };
+ 
+     backing = &backing_images.emplace_back();
+-    backing->num_samples = info.num_samples;
++    backing->num_samples = alfms::effective(info.num_samples);
+     backing->image = UniqueImage{instance.GetDevice(), instance.GetAllocator()};
+     if (pool81) pool81->acquire(backing->image,image_ci);
+     if (!backing->image) backing->image.Create(image_ci,pool81);
+@@ -325,7 +326,7 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
+ Image::~Image() = default;
+ 
+ ImageView& Image::FindView(const ImageViewInfo& view_info, bool ensure_guest_samples) {
+-    if (ensure_guest_samples && backing->num_samples > 1 != info.num_samples > 1) {
++    if (ensure_guest_samples && (backing->num_samples > 1) != (alfms::effective(info.num_samples) > 1)) {
+         runtime->SetBackingSamples(this, info.num_samples);
+     }
+     const auto& view_infos = backing->image_view_infos;
+diff --git a/gpu/shadps4/video_core/texture_cache/image_view.cpp b/gpu/shadps4/video_core/texture_cache/image_view.cpp
+index adec75af..658eef25 100644
+--- a/gpu/shadps4/video_core/texture_cache/image_view.cpp
++++ b/gpu/shadps4/video_core/texture_cache/image_view.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+@@ -63,7 +64,7 @@ ImageViewInfo::ImageViewInfo(const AmdGpu::Image& image, const Shader::ImageReso
+     range.base.layer = std::min<u32>(image.base_array, image.NumLayers() - 1);
+     range.extent.levels = image.NumViewLevels(desc.is_array);
+     range.extent.layers = image.NumViewLayers(desc.is_array);
+-    type = image.GetViewType(desc.is_array);
++    type = image.HostViewType(desc.is_array);
+     min_lod = static_cast<u32>(image.min_lod);
+ 
+     if (!is_storage) {
+diff --git a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+index a501fd8f..12859b6c 100644
+--- a/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
++++ b/gpu/shadps4/video_core/texture_cache/texture_cache.cpp
+@@ -1,3 +1,4 @@
++#include "video_core/amdgpu/no_msaa.h"
+ #include "video_core/renderer_vulkan/alf82.h"
+ #include "video_core/renderer_vulkan/alf81.h"
+ #include "../renderer_vulkan/combat60.h"
+@@ -1374,7 +1375,7 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
+     }
+     if (memo && !Gow3Toggle::Disabled(Gow3Toggle::TextureViewMemo)) {
+         if (memo->image_id == image_id && image.backing && memo->backing == image.backing &&
+-            memo->view_id && ((image.backing->num_samples > 1) == (image.info.num_samples > 1)) &&
++            memo->view_id && ((image.backing->num_samples > 1) == (alfms::effective(image.info.num_samples) > 1)) &&
+             slot_image_views[memo->view_id].info == desc.view_info) {
+             return slot_image_views[memo->view_id];
+         }

@@ -1,0 +1,134 @@
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/alf82.h b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+index b514292f..884bc117 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/alf82.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/alf82.h
+@@ -1,3 +1,4 @@
++#include "ultra.h"
+ #include "video_core/amdgpu/no_msaa.h"
+ #pragma once
+ #include "alf81.h"
+@@ -178,6 +179,7 @@ struct Controller {
+         warm.store(o.mode?((action>>16)&255):32);
+         ++windowId;
+         alfms::stats.report();
++        ultra4::report();
+         if (o.resolution) {
+             // The guest framebuffer size is baked into launch patches. Pass one
+             // recommendation per window to the launcher, never resize active attachments.
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 1a7be0e7..c4ca3205 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1,3 +1,4 @@
++#include "ultra.h"
+ #include "video_core/amdgpu/no_msaa.h"
+ #include "hints.h"
+ #include "frame.h"
+@@ -2741,9 +2742,29 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+                 direct->sharps[i] = stage.images[i].GetSharp(stage);
+         }
+     }
++    // Restrict the lab sampler to opaque, depth-writing scene materials.
++    // Use the already fetched descriptors on both memo hits and misses.
++    unsigned material_mip = ultra4::enabled() && !on_helper &&
++        stage.sw_stage==Shader::SwStage::Fragment && !stage.samplers.empty() &&
++        Regs().depth_control.depth_write_enable && !Regs().blend_control[0].enable ? 6 : 0;
++    const auto consider = [&](u32 index, const AmdGpu::Image& img) {
++        const auto& res=stage.images[index];
++        const auto fmt=img.GetDataFmt();
++        if (res.is_written || res.is_atomic || res.is_depth || res.is_array || res.needs_native ||
++            !img.Address() || img.base_level || img.GetType()!=AmdGpu::ImageType::Color2D ||
++            (fmt!=AmdGpu::DataFormat::FormatBc1 && fmt!=AmdGpu::DataFormat::FormatBc5 &&
++             fmt!=AmdGpu::DataFormat::FormatBc7)) {
++            material_mip=0;
++            return;
++        }
++        material_mip=std::min(material_mip,ultra4::level(img.width+1,img.height+1,img.NumLevels()));
++    };
+     const u64 direct_generation = direct ? texture_cache.RegistryGeneration() : 0;
+     if (!on_helper && BindTexturesFromSet(stage, prepared, direct ? &*direct : nullptr,
+                                          first_image_idx, barrier, set_slot)) {
++        if (material_mip && !direct && !prepared) material_mip=0;
++        for (u32 i=0; material_mip && i<stage.images.size(); ++i)
++            consider(i,direct ? direct->sharps[i] : prepared->image_sharps[i]);
+         // Descriptor writes: one per image (no mip arrays in a memoized set).
+         for (u32 i = 0; i < stage.images.size(); ++i) {
+             auto& set_write = set_writes[write_index++];
+@@ -2754,7 +2775,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+             set_write.descriptorType = vk::DescriptorType::eSampledImage;
+             set_write.pImageInfo = &image_infos[first_image_idx + i];
+         }
+-        BindSamplers(stage, prepared, binding, write_index);
++        BindSamplers(stage, prepared, binding, write_index, material_mip);
+         return;
+     }
+     image_bindings.clear();
+@@ -2779,6 +2800,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+         const auto& image_desc = stage.images[image_index];
+         const auto tsharp = direct ? direct->sharps[image_index] :
+             (prepared ? prepared->image_sharps[image_index] : image_desc.GetSharp(stage));
++        if (material_mip) consider(image_index,tsharp);
+         // gow3: a hash lookup per texture per draw for a diagnostic only.
+         static const bool warn_meta = std::getenv("GOW3_WARN_META_TEXTURE") != nullptr;
+         if (warn_meta && texture_cache.IsMeta(tsharp.Address())) {
+@@ -3032,11 +3054,11 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
+         binding.unified += array_size;
+     }
+ 
+-    BindSamplers(stage, prepared, binding, write_index);
++    BindSamplers(stage, prepared, binding, write_index, material_mip);
+ }
+ 
+ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* prepared,
+-                              Shader::Backend::Bindings& binding, u32& write_index) {
++                              Shader::Backend::Bindings& binding, u32& write_index, unsigned material_mip) {
+     static const bool mip_opt=[] {
+         const char* opt=std::getenv("GOW3_UB2_TEXTURE_LOD");
+         return opt&&opt[0]=='1';
+@@ -3063,7 +3085,17 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
+         const bool filtered=!sampler.is_depth &&
+             ssharp.mip_filter!=AmdGpu::MipFilter::None &&
+             ssharp.xy_min_filter!=AmdGpu::Filter::Point;
+-        const int coarse=alf_scene && filtered ? alf_texture_level : 0;
++        int coarse=alf_scene && filtered ? alf_texture_level : 0;
++        if (ultra4::enabled()) {
++            const bool allow=material_mip && scene && cb_descs[0].first && filtered &&
++                !ssharp.force_unnormalized.Value() && ssharp.MaxLod()>=float(material_mip) &&
++                ssharp.MinLod()<float(material_mip);
++            coarse=allow ? int(material_mip) : 0;
++            if (allow) {
++                ultra4::bindings.fetch_add(1,std::memory_order_relaxed);
++                if (material_mip>=5) ultra4::high.fetch_add(1,std::memory_order_relaxed);
++            } else ultra4::skipped.fetch_add(1,std::memory_order_relaxed);
++        }
+         const float texture_bias=coarse ? float(coarse) : (world && filtered ? 0.5f : 0.0f);
+         const auto vk_sampler = texture_cache.GetSampler(ssharp, Regs().ta_bc_base,
+             sampler.is_depth ? true : false, sampler.is_depth ? 0.0f : sampler_lod_bias+texture_bias,
+diff --git a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+index 2d713320..5ba837be 100644
+--- a/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -277,7 +277,7 @@ private:
+                       bool on_helper = false);
+     bool BindResources(const Pipeline* pipeline);
+     void BindSamplers(const Shader::Info& stage, const PreparedStage* prepared,
+-                      Shader::Backend::Bindings& binding, u32& write_index);
++                      Shader::Backend::Bindings& binding, u32& write_index, unsigned material_mip = 0);
+     /// gow3: a stage's resolved textures remembered by its prepared T# hashes
+     /// (TextureSetMemo): a hit only redoes the per-draw effects (binding flags, transitions).
+     struct TextureSetEntry {
+diff --git a/gpu/shadps4/video_core/texture_cache/sampler.cpp b/gpu/shadps4/video_core/texture_cache/sampler.cpp
+index dc123ab4..c131aa2f 100644
+--- a/gpu/shadps4/video_core/texture_cache/sampler.cpp
++++ b/gpu/shadps4/video_core/texture_cache/sampler.cpp
+@@ -69,8 +69,8 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
+     const vk::SamplerCreateInfo sampler_ci = {
+         .pNext = custom_color ? &*custom_color : nullptr,
+         .magFilter = LiverpoolToVK::Filter(sampler.xy_mag_filter),
+-        .minFilter = alf_coarse == 4 ? vk::Filter::eNearest : LiverpoolToVK::Filter(sampler.xy_min_filter),
+-        .mipmapMode = alf_coarse == 4 ? vk::SamplerMipmapMode::eNearest : LiverpoolToVK::MipFilter(sampler.mip_filter),
++        .minFilter = alf_coarse >= 4 ? vk::Filter::eNearest : LiverpoolToVK::Filter(sampler.xy_min_filter),
++        .mipmapMode = alf_coarse >= 4 ? vk::SamplerMipmapMode::eNearest : LiverpoolToVK::MipFilter(sampler.mip_filter),
+         .addressModeU = LiverpoolToVK::ClampMode(sampler.clamp_x),
+         .addressModeV = LiverpoolToVK::ClampMode(sampler.clamp_y),
+         .addressModeW = LiverpoolToVK::ClampMode(sampler.clamp_z),

@@ -1,7 +1,7 @@
-name: ALF 8.3 — Native 60 FPS Optimization
+name: ALF 8.4 Clean
 on:
   push:
-    branches: [alf-core-v8.2]
+    branches: [alf-8.4-clean]
   workflow_dispatch:
     inputs:
       cpp_only:
@@ -9,9 +9,9 @@ on:
         type: boolean
         default: false
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: alf-core-v8.2
+  group: alf-8.4-clean
   cancel-in-progress: true
 jobs:
   vulkan-retirement:
@@ -49,6 +49,10 @@ jobs:
           python3 tools/android/v81/native.py native-source
           python3 tools/android/v82/apply.py native native-source
           python3 tools/android/v83/apply.py native native-source
+          python3 tools/android/no_msaa/apply.py native native-source
+          python3 tools/android/no_msaa/test.py
+          python3 tools/android/no_msaa/test_ultra.py
+          (cd native-source && python3 -m unittest discover -s tests -p test_ub2_optional_msaa.py)
           g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror tools/android/v83/test.cpp -o /tmp/pm4
           /tmp/pm4
           g++ -std=c++20 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all tools/android/v83/test.cpp -o /tmp/pm4-sanitize
@@ -80,6 +84,8 @@ jobs:
           g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I gpu/shadps4 tests/test_warmup_inbox.cpp -o /tmp/alf-warmup-inbox
           /tmp/alf-warmup-inbox
   build:
+    permissions:
+      contents: write
     needs: [native-regressions, vulkan-retirement]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -87,8 +93,10 @@ jobs:
       fail-fast: false
       matrix:
         renderer: [v4]
-    name: Stability (${{ matrix.renderer }})
+        variant: [lab]
+    name: 8.4 Clean (${{ matrix.variant }})
     env:
+      ALF4_VARIANT: ${{ matrix.variant }}
       GOW3_JOBS: "3"
     steps:
       - uses: actions/checkout@v4
@@ -173,9 +181,10 @@ jobs:
           p.write_text(s)
           p = Path("upstream/android-launcher/app/build.gradle.kts")
           s = p.read_text()
-          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.3"').replace('versionCode = 2010839', 'versionCode = 8030000')
+          s = s.replace('applicationId = "com.gow3.android.bionic.ub2"', 'applicationId = "com.gow3.android.bionic.alf84clean${{ matrix.variant }}"')
+          s = s.replace('versionName = "3.0.0 - Bionic"', 'versionName = "8.4"').replace('versionCode = 2010839', 'versionCode = 8040001')
           s = s.replace('jniLibs.srcDir("../../tools/android/bridges")', '// All native libraries staged from the SHA-pinned original APK.')
-          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF"')
+          s = s.replace('manifestPlaceholders["appLabel"] = "God of War III — Daedalus Fork"', 'manifestPlaceholders["appLabel"] = "GOW Port ALF 8.4 Clean ${{ matrix.variant }}"')
           p.write_text(s)
           PY
       - name: Resolve Gradle plugins before native build
@@ -223,6 +232,7 @@ jobs:
           python3 tools/android/v81/native.py native-source
           python3 tools/android/v82/apply.py native native-source
           python3 tools/android/v83/apply.py native native-source
+          python3 tools/android/no_msaa/apply.py native native-source
           g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror tools/android/v83/test.cpp -o /tmp/pm4
           /tmp/pm4
           python3 -c 'import subprocess; r=subprocess.run(["/tmp/pm4","fault"], capture_output=True); assert r.returncode==23 and b"ALF83_PM4" in r.stderr'
@@ -265,6 +275,10 @@ jobs:
       - name: Test FX overlay and payload patch
         run: |
           python3 -m py_compile tools/android/aot-baseline/apply_v57_overlay.py
+          if [ "$ALF4_VARIANT" = lab ]; then
+            printf '\n' >> tools/android/aot-baseline/alf_fx.py
+            cat tools/android/no_msaa/ultra_wad.py >> tools/android/aot-baseline/alf_fx.py
+          fi
           python3 tools/android/aot-baseline/test_alf_fx.py
       - name: Download and verify original AOT release
         run: |
@@ -301,6 +315,7 @@ jobs:
           python3 tools/android/v7/launcher.py upstream
           python3 tools/android/v82/apply.py launcher upstream
           python3 tools/android/v83/apply.py launcher upstream
+          python3 tools/android/no_msaa/apply.py launcher upstream
           javac -d /tmp/scale83 tools/android/v83/*.java
           java -ea -cp /tmp/scale83 ScaleTest
       - name: Assemble AOT-only launcher
@@ -313,33 +328,31 @@ jobs:
             if [ "$attempt" = 3 ]; then exit 1; fi
             sleep $((attempt * 20))
           done
-      - uses: actions/cache@v4
-        with:
-          path: .local-deps/android/alf-aot-test.keystore
-          key: alf-aot-test-signing-v1
-      - name: Sign and verify diagnostic APK
+      - name: Sign isolated 8.4 Clean package
         run: |
-          key=.local-deps/android/alf-aot-test.keystore
-          mkdir -p "$(dirname "$key")" out/aot
-          test -s "$key" || { echo "V8.2 signing key unavailable"; exit 1; }
-          cert=b53a4a6e6fecc4fd025f9ad6a4342b4a7c3117920ffc30c162492da2aa37dd88
-          test "$(keytool -exportcert -keystore "$key" -alias alf-aot -storepass android | sha256sum | cut -d' ' -f1)" = "$cert"
+          set -euo pipefail
+          key="$RUNNER_TEMP/nomsa-clean84.p12"
+          trap 'rm -f "$key"' EXIT
+          mkdir -p out/aot
+          export EXP_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$key" -alias clean84 -storepass:env EXP_PASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ALF 8.4 Clean"
+          cert="$(keytool -exportcert -keystore "$key" -alias clean84 -storepass:env EXP_PASS | sha256sum | cut -d' ' -f1)"
           bt="$ANDROID_HOME/build-tools/36.0.0"
           "$bt/zipalign" -P 16 -f 4 upstream/android-launcher/app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk out/aot/aligned.apk
-          apk=out/aot/GOW-Port-ALF-Core-V8.3.apk
-          "$bt/apksigner" sign --ks "$key" --ks-key-alias alf-aot --ks-pass pass:android --key-pass pass:android --out "$apk" out/aot/aligned.apk
+          apk=out/aot/GOW-Port-ALF-8.4-Clean.apk
+          "$bt/apksigner" sign --ks "$key" --ks-key-alias clean84 --ks-pass env:EXP_PASS --out "$apk" out/aot/aligned.apk
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee /tmp/alf83-verify
           grep -F "Signer #1 certificate SHA-256 digest: $cert" /tmp/alf83-verify
           "$bt/aapt" dump badging "$apk" > /tmp/alf83-badging
-          grep -F "package: name='com.gow3.android.bionic.ub2' versionCode='8030000' versionName='8.3'" /tmp/alf83-badging
+          grep -F "package: name='com.gow3.android.bionic.alf84clean${{ matrix.variant }}' versionCode='8040001' versionName='8.4'" /tmp/alf83-badging
           # The source APK was checked against upstream's identity before staging.
           # Keep all payload checks and enforce the new identity on the signed output.
           python3 - <<'PY'
           from pathlib import Path
           src = Path("upstream/tools/android/bionic/validate_apk.py")
-          validator = src.read_text()
-          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.3'"),
-                           ("versionCode='2010839'", "versionCode='8030000'")]:
+          validator = src.read_text().replace("package = 'com.gow3.android.bionic.ub2'", "package = 'com.gow3.android.bionic.alf84clean${{ matrix.variant }}'")
+          for old, new in [("version = '3.0.0 - Bionic'", "version = '8.4'"),
+                           ("versionCode='2010839'", "versionCode='8040001'")]:
               if validator.count(old) != 1:
                   raise RuntimeError(f"Unexpected upstream APK identity check {old}")
               validator = validator.replace(old, new)
@@ -351,27 +364,27 @@ jobs:
           else
             python3 tools/android/aot-baseline/stage.py verify upstream.apk "$apk"
           fi
-          (cd out/aot && sha256sum GOW-Port-ALF-Core-V8.3.apk > GOW-Port-ALF-Core-V8.3.apk.sha256)
+          (cd out/aot && sha256sum GOW-Port-ALF-8.4-Clean.apk > GOW-Port-ALF-8.4-Clean.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: GOW-Port-ALF-Core-V8.3
+          name: GOW-Port-ALF-8.4-Clean
           path: |
-            out/aot/GOW-Port-ALF-Core-V8.3.apk
-            out/aot/GOW-Port-ALF-Core-V8.3.apk.sha256
+            out/aot/GOW-Port-ALF-8.4-Clean.apk
+            out/aot/GOW-Port-ALF-8.4-Clean.apk.sha256
       - name: Publish signed APK directly to GitHub Releases
-        if: success() && github.ref == 'refs/heads/alf-core-v8.2'
+        if: success() && github.ref == 'refs/heads/alf-8.4-clean'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tag="alf-v8.3-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          tag="alf-v8.4-clean"
           gh release create "$tag" \
-            out/aot/GOW-Port-ALF-Core-V8.3.apk \
-            out/aot/GOW-Port-ALF-Core-V8.3.apk.sha256 \
+            out/aot/GOW-Port-ALF-8.4-Clean.apk \
+            out/aot/GOW-Port-ALF-8.4-Clean.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "GOW Port ALF 8.3 — Native 60 FPS Optimization" \
-            --notes "Signed and verified APK. Download the APK directly; no extraction required. Experimental ARM64 build. Same signing certificate as V8.2. PM4 bounds and ownership fixes, texture reuse and optional next-launch resolution adaptation. Device performance unverified." \
+            --title "GOW Port ALF 8.4 Clean — Native NoMSAA & Absolute Low" \
+            --notes "Original ALF 8.3 a0b09f9 baseline; selected tested EXP5.5 NoMSAA/rendering dependency stack, mip targets up to 7, hash-verified WAD textures, verified weapon smoke and ambient FX reductions, tap HUD. Original CPU policy, GC thresholds, submission-depth policy and frame retirement order preserved; explicit queue selection wins over Auto low-latency. No EXP5.6–6.1 memory/scheduler/CPU changes. Device performance unverified." \
             --prerelease --latest=false
-          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-Core-V8.3.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Direct APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/GOW-Port-ALF-8.4-Clean.apk" >> "$GITHUB_STEP_SUMMARY"

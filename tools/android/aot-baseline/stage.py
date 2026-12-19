@@ -143,7 +143,9 @@ def patched_trace(data, script):
     name = "gow3port/run-bionic.sh"
     added = "gow3port/scripts/alf_wad_trace.py"
     anchor = b'"$probe" "$@" --content-profile "$out/content.bin"'
-    insertion = (b'echo "ALF_V51 launch async=$(setting async_shaders) trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
+    insertion = (b'export GOW3_ASYNC_SHADERS=0\n'
+                 b'echo "ALF51_EFFECTIVE texture=${ALF51_TEXTURE:-unset} clamp=${ALF4_MIP:-0} absolute=${ALF5_ABSOLUTE:-0} legacy=${GOW3_ALF_VERY_LOW_TEXTURE:-0}"\n'
+                 b'echo "ALF_V51 launch async=$GOW3_ASYNC_SHADERS trace=$(setting alf_wad_trace) submit=$(setting alf_limit_submissions)"\n'
                  b'echo "ALF_CPU requested_mask=\x24{GOW3_ALF_CPU_MASK:-auto}"\n'
                  b'echo "ALF_CPU role_balance=\x24{GOW3_ALF_ROLE_SPLIT:-0} cpu_batch=\x24{GOW3_ALF_CPU_BATCH:-0} gc_accounting=\x24{GOW3_ALF_GC_ACCOUNTING:-0}"\n'
                  b'case "' + b'$' + b'{GOW3_ALF_CPU_MASK:-}" in\n'
@@ -168,6 +170,24 @@ def patched_trace(data, script):
             with tarfile.open(fileobj=compressed, mode="w") as new:
                 for member in members:
                     content = old.extractfile(member) if member.isfile() else None
+                    if member.name == "gow3port/scripts/launch_env.py":
+                        source = content.read().decode()
+                        gate = (Path(__file__).resolve().parents[1] / "no_msaa/gate.py").read_text()
+                        point = "    identity_check = patch_profile_status(game)"
+                        if source.count(point) != 1:
+                            raise ValueError("Unexpected MSAA gate location")
+                        source = source.replace(point, point + """
+    msaa_env, ini['patch_msaa_1x'] = msaa_plan(identity_check, ini.get('alf_msaa', '2'))
+    updates.update(msaa_env)
+""")
+                        marker = "def main(argv):"
+                        if source.count(marker) != 1:
+                            raise ValueError("Expected one launcher entry")
+                        source = source.replace(marker, gate + "\n" + marker)
+                        compile(source, member.name, "exec")
+                        payload = source.encode()
+                        member.size = len(payload)
+                        content = io.BytesIO(payload)
                     if member.name == name:
                         if content is None:
                             raise ValueError("Mod loader is not a regular file")
